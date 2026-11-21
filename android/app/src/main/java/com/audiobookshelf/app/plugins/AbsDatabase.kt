@@ -182,6 +182,74 @@ class AbsDatabase : Plugin() {
     }
   }
 
+  /**
+   * Moves downloads onto the server connection that's active now, along with their saved progress and any
+   * listening sessions that haven't been uploaded yet. For when the server moved to a new address (the Pi died and
+   * the desktop took over): until then, the app treats them as another server's books and never syncs them.
+   * The web side works out each download's item id on this server.
+   * input: { items: [{ localLibraryItemId:String, libraryItemId:String }] }
+   * output: { items:Int, progress:Int, sessions:Int } or { error:String }
+   */
+  @PluginMethod
+  fun relinkLocalLibraryItems(call:PluginCall) {
+    val config = DeviceManager.serverConnectionConfig
+    if (config == null) {
+      call.resolve(JSObject("{\"error\":\"Not connected to a server\"}"))
+      return
+    }
+    val newIds = mutableMapOf<String, String>()
+    val items = call.getArray("items")
+    if (items != null) {
+      for (i in 0 until items.length()) {
+        val o = items.optJSONObject(i) ?: continue
+        val localId = o.optString("localLibraryItemId", "")
+        val newId = o.optString("libraryItemId", "")
+        if (localId.isNotEmpty() && newId.isNotEmpty()) newIds[localId] = newId
+      }
+    }
+
+    GlobalScope.launch(Dispatchers.IO) {
+      var movedItems = 0
+      var movedProgress = 0
+      var movedSessions = 0
+      newIds.forEach { (localId, newId) ->
+        val lli = DeviceManager.dbManager.getLocalLibraryItem(localId) ?: return@forEach
+        lli.serverConnectionConfigId = config.id
+        lli.serverAddress = config.address
+        lli.serverUserId = config.userId
+        lli.libraryItemId = newId
+        DeviceManager.dbManager.saveLocalLibraryItem(lli)
+        movedItems++
+      }
+      DeviceManager.dbManager.getAllLocalMediaProgress().forEach { lmp ->
+        val newId = newIds[lmp.localLibraryItemId] ?: return@forEach
+        lmp.serverConnectionConfigId = config.id
+        lmp.serverAddress = config.address
+        lmp.serverUserId = config.userId
+        lmp.libraryItemId = newId
+        DeviceManager.dbManager.saveLocalMediaProgress(lmp)
+        movedProgress++
+      }
+      DeviceManager.dbManager.getPlaybackSessions().forEach { session ->
+        val localId = session.localLibraryItem?.id ?: return@forEach
+        val newId = newIds[localId] ?: return@forEach
+        session.serverConnectionConfigId = config.id
+        session.serverAddress = config.address
+        session.userId = config.userId
+        session.libraryItemId = newId
+        session.localLibraryItem = DeviceManager.dbManager.getLocalLibraryItem(localId)
+        DeviceManager.dbManager.savePlaybackSession(session)
+        movedSessions++
+      }
+      AbsLogger.info("AbsDatabase", "relinkLocalLibraryItems: moved $movedItems downloads, $movedProgress progress and $movedSessions saved sessions to ${config.name}")
+      val ret = JSObject()
+      ret.put("items", movedItems)
+      ret.put("progress", movedProgress)
+      ret.put("sessions", movedSessions)
+      call.resolve(ret)
+    }
+  }
+
   @PluginMethod
   fun removeServerConnectionConfig(call:PluginCall) {
     GlobalScope.launch(Dispatchers.IO) {

@@ -40,12 +40,14 @@
         <div v-if="hasLocal" class="mx-1">
           <div v-if="currentServerConnectionConfigId && !isLocalMatchingServerAddress" class="w-full rounded-md bg-warning/10 border border-warning p-4">
             <p class="text-sm">{{ $getString('MessageMediaLinkedToADifferentServer', [localLibraryItem.serverAddress]) }}</p>
+            <ui-btn small color="primary" class="mt-2" @click="$router.push('/move-server')">Move my downloads to this server</ui-btn>
           </div>
           <div v-else-if="currentServerConnectionConfigId && !isLocalMatchingUser" class="w-full rounded-md bg-warning/10 border border-warning p-4">
             <p class="text-sm">{{ $strings.MessageMediaLinkedToADifferentUser }}</p>
           </div>
           <div v-else-if="currentServerConnectionConfigId && !isLocalMatchingConnectionConfig" class="w-full rounded-md bg-warning/10 border border-warning p-4">
             <p class="text-sm">Media is linked to a different server connection config. Downloaded User Id: {{ localLibraryItem.serverUserId }}. Downloaded Server Address: {{ localLibraryItem.serverAddress }}. Currently connected User Id: {{ user.id }}. Currently connected server address: {{ currentServerAddress }}.</p>
+            <ui-btn small color="primary" class="mt-2" @click="$router.push('/move-server')">Move my downloads to this server</ui-btn>
           </div>
         </div>
 

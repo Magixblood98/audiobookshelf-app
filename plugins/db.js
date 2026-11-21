@@ -100,6 +100,11 @@ class DbService {
     return AbsDatabase.syncServerMediaProgressWithLocalMediaProgress(payload)
   }
 
+  // input: { items: [{ localLibraryItemId, libraryItemId }] } - moves downloads onto the server connected now
+  relinkLocalLibraryItems(items) {
+    return AbsDatabase.relinkLocalLibraryItems({ items })
+  }
+
   updateLocalTrackOrder(payload) {
     return AbsDatabase.updateLocalTrackOrder(payload)
   }

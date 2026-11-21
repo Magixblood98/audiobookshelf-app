@@ -32,6 +32,15 @@ export default {
     },
     connected() {
       return !!this.$store.state.user.serverConnectionConfig && this.$store.state.networkConnected !== false
+    },
+    /** Set once signed in to a server; the user arrives after the connection config */
+    signedInTo() {
+      return this.$store.state.user.user ? this.$store.getters['user/getServerConnectionConfigId'] : null
+    }
+  },
+  watch: {
+    signedInTo(id) {
+      if (id) setTimeout(() => this.nudgeServerMove(), 4000)
     }
   },
   methods: {
@@ -85,6 +94,16 @@ export default {
       } else if (pushed?.ok) {
         this.$toast.info('Progress synced')
       }
+    },
+    /** Downloads still tied to an old server address (e.g. the Pi) don't sync here; offer to move them */
+    nudgeServerMove() {
+      this.$serverMove.nudge((others) => {
+        const n = others.length
+        this.$toast.warning(`${n === 1 ? 'A download is' : n + ' downloads are'} still tied to your old server, so ${n === 1 ? 'its' : 'their'} progress won’t sync here. Tap to move ${n === 1 ? 'it' : 'them'}.`, {
+          timeout: 15000,
+          onClick: () => this.$router.push('/move-server')
+        })
+      })
     },
     titleFor(local) {
       const e = this.$store.state.listening.log.find((x) => x.itemId === local.libraryItemId)
@@ -200,6 +219,7 @@ export default {
       AbsAudioPlayer.addListener('onProgressSyncFailing', this.onSyncFailing),
       AbsAudioPlayer.addListener('onProgressSyncSuccess', this.onSyncSuccess)
     ])
+    if (this.signedInTo) setTimeout(() => this.nudgeServerMove(), 4000)
   },
   beforeDestroy() {
     this.$eventBus.$off('tailscale-connected', this.onTailscaleConnected)

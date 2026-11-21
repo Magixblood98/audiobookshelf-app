@@ -1,6 +1,10 @@
 <template>
   <div class="w-full h-full py-6 px-4 overflow-y-auto">
     <p class="mb-2 text-base text-fg">{{ $strings.HeaderDownloads }} ({{ localLibraryItems.length }})</p>
+    <div v-if="otherServerCount" class="mb-4 p-3 rounded-md border border-warning bg-warning/10 text-sm">
+      <p>{{ otherServerCount === 1 ? 'One download is' : otherServerCount + ' downloads are' }} still tied to an old server address, so {{ otherServerCount === 1 ? 'its' : 'their' }} progress won’t sync here.</p>
+      <ui-btn small color="primary" class="mt-2" @click="$router.push('/move-server')">Move to this server</ui-btn>
+    </div>
 
     <div class="w-full">
       <template v-for="(mediaItem, num) in localLibraryItems">
@@ -34,6 +38,13 @@ export default {
   data() {
     return {
       localLibraryItems: []
+    }
+  },
+  computed: {
+    otherServerCount() {
+      const id = this.$store.getters['user/getServerConnectionConfigId']
+      if (!id) return 0
+      return this.localLibraryItems.filter((i) => i.serverConnectionConfigId && i.serverConnectionConfigId !== id).length
     }
   },
   methods: {

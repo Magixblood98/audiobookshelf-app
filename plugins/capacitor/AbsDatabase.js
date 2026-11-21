@@ -250,6 +250,10 @@ class AbsDatabaseWeb extends WebPlugin {
     return null
   }
 
+  async relinkLocalLibraryItems({ items }) {
+    return { items: items.length, progress: 0, sessions: 0 }
+  }
+
   async updateLocalTrackOrder({ localLibraryItemId, tracks }) {
     return []
   }
