@@ -4,10 +4,10 @@ import { AbsDownloader } from './AbsDownloader'
 import { AbsFileSystem } from './AbsFileSystem'
 import { AbsDatabase } from './AbsDatabase'
 import { AbsLogger } from './AbsLogger'
-import { TermuxRunner } from './TermuxRunner'
+import { AppLinks } from './AppLinks'
 import { TailscaleControl } from './TailscaleControl'
 import { Capacitor } from '@capacitor/core'
 
 Vue.prototype.$platform = Capacitor.getPlatform()
 
-export { AbsAudioPlayer, AbsDownloader, AbsFileSystem, AbsLogger, AbsDatabase, TermuxRunner, TailscaleControl }
+export { AbsAudioPlayer, AbsDownloader, AbsFileSystem, AbsLogger, AbsDatabase, AppLinks, TailscaleControl }

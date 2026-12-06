@@ -375,7 +375,7 @@ export async function grabRelease(config, release, book) {
  * Compare a full series against the books in the library.
  * @returns {Promise<{books: object[], counts: {total:number, owned:number, missing:number, requested:number, upcoming:number}, historyError: string|null}>}
  */
-export async function buildSeriesStatus(config, seriesBooks, ownedBooks, authorName, { librarianBooks = null } = {}) {
+export async function buildSeriesStatus(config, seriesBooks, ownedBooks, authorName, { librarianRequests = null } = {}) {
   let history = []
   let historyError = null
   if (isProwlarrConfigured(config)) {
@@ -402,14 +402,14 @@ export async function buildSeriesStatus(config, seriesBooks, ownedBooks, authorN
     } else if (isUpcoming(book)) {
       status = 'upcoming'
     } else {
-      const lib = librarianBooks && findLibrarianBook(librarianBooks, allTitles)
-      if (lib && lib.audio_status === 'have') {
-        // Downloaded by Librarian; Audiobookshelf just hasn't scanned it in yet
+      const req = librarianRequests && findLibrarianRequest(librarianRequests, allTitles)
+      if (req && req.state === 'ready') {
+        // Brought in by Librarian (it may be filed under another series name in the library)
         status = 'owned'
-        requestedInfo = { source: 'Librarian', state: 'have', bookId: lib.id }
-      } else if (lib && ['wanted', 'snatched'].includes(lib.audio_status)) {
+        requestedInfo = { source: 'Librarian', state: 'ready', requestId: req.id }
+      } else if (req && LIBRARIAN_OPEN.includes(req.state)) {
         status = 'requested'
-        requestedInfo = { source: 'Librarian', state: lib.audio_status, bookId: lib.id }
+        requestedInfo = { source: 'Librarian', state: req.state, progress: req.progress, requestId: req.id }
       }
     }
     if (status === 'missing') {
@@ -422,8 +422,8 @@ export async function buildSeriesStatus(config, seriesBooks, ownedBooks, authorN
         requestedInfo = { source: 'This app', date: localRequests[book.asin].date, title: localRequests[book.asin].releaseTitle }
       }
     }
-    const librarianBook = librarianBooks && findLibrarianBook(librarianBooks, allTitles)
-    return { ...book, status, requestedInfo, libraryItemId: ownedMatch?.id || null, librarianBookId: librarianBook?.id || null }
+    const libReq = librarianRequests && findLibrarianRequest(librarianRequests, allTitles)
+    return { ...book, status, requestedInfo, libraryItemId: ownedMatch?.id || (libReq?.state === 'ready' && libReq.library_item_id) || null, librarianRequestId: libReq?.id || null }
   })
 
   const counts = { total: 0, owned: 0, missing: 0, requested: 0, upcoming: 0 }
@@ -434,47 +434,37 @@ export async function buildSeriesStatus(config, seriesBooks, ownedBooks, authorN
   return { books, counts, historyError }
 }
 
-/* ---------------- Pocket Librarian ---------------- */
+/* ---------------- Librarian (runs with Audiobookshelf on the server, see plugins/librarian.js) ---------------- */
 
-const AUDIO_RANK = { have: 4, snatched: 3, wanted: 2, skipped: 1, ignored: 0 }
+const LIBRARIAN_OPEN = ['searching', 'not_found', 'downloading', 'processing', 'adding']
+const STATE_RANK = { ready: 5, adding: 4, processing: 4, downloading: 3, searching: 2, not_found: 1 }
 
-/** Librarian can hold several records for one book (editions); use the one furthest along */
-function findLibrarianBook(librarianBooks, titles) {
-  const matches = librarianBooks.filter((b) => titles.some((t) => titlesMatch(b.title, t) || (b.subtitle && titlesMatch(`${b.title} ${b.subtitle}`, t))))
-  return matches.sort((a, b) => (AUDIO_RANK[b.audio_status] || 0) - (AUDIO_RANK[a.audio_status] || 0))[0]
-}
-
-/** Every book Pocket Librarian tracks for this author (its search matches title, author and series) */
-export async function getLibrarianBooks(librarian, authorName) {
-  const surname = authorSurname(authorName)
-  if (!surname) return []
-  const d = await librarian.get(`/api/books?status=all&q=${encodeURIComponent(surname)}&limit=500`)
-  return (d.books || []).filter((b) => !b.author_name || normalizeTitle(b.author_name).split(' ').includes(surname))
+/** My Librarian request for this book, if any: the one furthest along */
+function findLibrarianRequest(requests, titles) {
+  const matches = requests.filter((r) => r.book && titles.some((t) => titlesMatch(r.book.title, t) || (r.book.subtitle && titlesMatch(`${r.book.title} ${r.book.subtitle}`, t))))
+  return matches.sort((a, b) => (STATE_RANK[b.state] || 0) - (STATE_RANK[a.state] || 0))[0]
 }
 
 /**
- * Want the audiobook in Pocket Librarian, which searches for it and downloads it (through Real-Debrid
- * on this setup). Open Library metadata is used when it can be found so folders and series are named well.
+ * Request the audiobook from Librarian: search for it by title and author, then "Get" the result that matches.
+ * Returns { state, requestId, libraryItemId }; state 'owned' when it turns out to be in the library already.
  */
-export async function requestViaLibrarian(librarian, book, authorName, seriesName) {
+export async function requestViaLibrarian(librarian, book, authorName) {
   const firstAuthor = (authorName || book.authorName || '').split(/,|&| and /)[0].trim()
-  let olBook = null
-  try {
-    const d = await librarian.get('/api/lookup/books?q=' + encodeURIComponent(`${cleanTitle(book.title)} ${firstAuthor}`))
-    const surname = authorSurname(firstAuthor)
-    olBook = (d.results || []).find((r) => titlesMatch(r.title, book.title) && (!surname || normalizeTitle(r.author_name).split(' ').includes(surname)))
-  } catch (error) {
-    console.warn('[SeriesRequests] Open Library lookup through Librarian failed', error)
+  const surname = authorSurname(firstAuthor)
+  const titles = [book.title, cleanTitle(book.title), ...(book.altTitles || [])]
+  const queries = [...new Set([cleanTitle(book.title), cleanTitle(book.title).split(':')[0].trim()])].filter(Boolean)
+  let hit = null
+  for (const q of queries) {
+    const res = await librarian.search(`${q} ${firstAuthor}`.trim())
+    const byAuthor = (res?.results || []).filter((r) => !surname || normalizeTitle(r.author).split(' ').includes(surname))
+    hit = byAuthor.find((r) => titles.some((t) => titlesMatch(r.title, t))) || byAuthor.find((r) => r.subtitle && titles.some((t) => titlesMatch(r.subtitle, t)))
+    if (hit) break
   }
-  if (olBook?.book_id) {
-    // Never move a book that's already wanted, downloading or in the library back to wanted
-    const existing = await librarian.get(`/api/books/${olBook.book_id}`)
-    if (['skipped', 'ignored'].includes(existing.audio_status)) await librarian.patch(`/api/books/${olBook.book_id}`, { audio_status: 'wanted' })
-    return olBook.book_id
-  }
-  const payload = olBook
-    ? { ...olBook, series: olBook.series || seriesName, series_num: olBook.series_num || book.sequence }
-    : { title: cleanTitle(book.title), author_name: firstAuthor, series: seriesName, series_num: book.sequence, year: book.releaseDate ? Number(book.releaseDate.slice(0, 4)) : null, cover_url: book.cover || '' }
-  const r = await librarian.post('/api/books', { book: payload, want: ['audio'] })
-  return r.id
+  if (!hit) throw new Error('Librarian couldn’t find this audiobook')
+  if (hit.state === 'owned') return { state: 'owned', libraryItemId: hit.library_item_id }
+  if (hit.state === 'requested') return { state: 'requested', requestId: hit.request_id }
+  const r = await librarian.request(hit)
+  if (r?.state === 'owned') return { state: 'owned', libraryItemId: r.library_item_id }
+  return { state: r?.state || 'searching', requestId: r?.id || null }
 }

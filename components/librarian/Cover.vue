@@ -2,18 +2,18 @@
   <div class="lib-cover" :class="size" :style="{ background: cloth }" aria-hidden="true">
     <span>{{ letters }}</span>
     <img v-if="src && !failed" :src="src" alt="" loading="lazy" decoding="async" @error="failed = true" />
-    <i v-if="ribbon" class="lib-ribbon" :class="'s-' + ribbon" />
   </div>
 </template>
 
 <script>
-import { CLOTH, hashStr, initials } from '@/plugins/librarian'
+import { CLOTH, hashStr, initials } from '@/utils/librarian'
 
+/** A book cover from the Librarian, with a cloth-colored placeholder while it loads or when there isn't one */
 export default {
   props: {
-    book: { type: Object, default: () => ({}) },
-    size: { type: String, default: '' },
-    ribbon: String
+    cover: String,
+    title: String,
+    size: { type: String, default: '' }
   },
   data() {
     return { failed: false }
@@ -25,13 +25,13 @@ export default {
   },
   computed: {
     src() {
-      return this.$librarian.coverUrl(this.book)
+      return this.$librarian.coverUrl(this.cover)
     },
     cloth() {
-      return CLOTH[hashStr(this.book.title) % CLOTH.length]
+      return CLOTH[hashStr(this.title) % CLOTH.length]
     },
     letters() {
-      return initials(this.book.title)
+      return initials(this.title)
     }
   }
 }

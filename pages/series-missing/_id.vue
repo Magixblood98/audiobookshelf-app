@@ -10,9 +10,9 @@
       <p v-if="authorName" class="text-sm text-fg-muted pl-8">{{ authorName }}</p>
 
       <!-- Where requests go -->
-      <p v-if="librarianOnline" class="mt-3 text-xs text-fg-muted flex items-center"><span class="material-symbols text-base mr-1 lib-text-want">local_library</span>Requests go to Librarian, which downloads them for you.</p>
-      <div v-else-if="!loadingConfig && !canRequest" class="mt-4 p-3 rounded-md border border-warning bg-warning bg-opacity-10 text-sm">
-        Start Librarian (Pocket Librarian) to request books, or connect Prowlarr directly.
+      <p v-if="librarianOnline" class="mt-3 text-xs text-fg-muted flex items-center"><span class="material-symbols text-base mr-1 lib-text-want">local_library</span>Requests go to Librarian on your server, which finds and downloads them.</p>
+      <div v-else-if="!loadingConfig && !loading && !canRequest" class="mt-4 p-3 rounded-md border border-warning bg-warning bg-opacity-10 text-sm">
+        Librarian on your server can’t be reached right now, so books can’t be requested. Try again once it’s back, or connect Prowlarr directly.
         <div class="flex gap-2 mt-2">
           <ui-btn small color="primary" @click="$router.push('/librarian')">Open Librarian</ui-btn>
           <ui-btn small color="bg" @click="openSettings">Set up Prowlarr</ui-btn>
@@ -76,12 +76,12 @@
               </p>
             </div>
             <ui-btn v-if="book.status === 'missing' && canRequest" small color="primary" class="flex-shrink-0" :loading="requestingAsin === book.asin" @click="requestOne(book)">Request</ui-btn>
-            <span v-else-if="book.status === 'requested' && book.librarianBookId" class="material-symbols text-xl text-fg-muted px-2" @click="openBook(book)">chevron_right</span>
+            <span v-else-if="book.status === 'requested' && book.librarianRequestId" class="material-symbols text-xl text-fg-muted px-2" @click="openBook(book)">chevron_right</span>
             <span v-else-if="book.status === 'requested' && prowlarrConfigured && !librarianOnline" class="material-symbols text-xl text-fg-muted px-2" @click="openReleasePicker(book)">refresh</span>
             <span v-else-if="book.status === 'owned'" class="material-symbols text-xl text-success px-2 fill" @click="openBook(book)">check_circle</span>
           </div>
         </div>
-        <p class="text-xxs text-fg-muted mt-4 text-center">Series list from Audible ({{ config.audibleRegion.toUpperCase() }}). "Requested" = wanted or downloading in Librarian, grabbed in Prowlarr, or requested from this app.</p>
+        <p class="text-xxs text-fg-muted mt-4 text-center">Series list from Audible ({{ config.audibleRegion.toUpperCase() }}). "Requested" = requested in Librarian, grabbed in Prowlarr, or requested from this app.</p>
       </template>
     </div>
 
@@ -139,7 +139,7 @@
 
 <script>
 import { Dialog } from '@capacitor/dialog'
-import { AUDIBLE_REGIONS, getConfig, saveConfig, isProwlarrConfigured, testProwlarr, findAudibleSeriesAsin, getAudibleSeriesBooks, buildSeriesStatus, searchProwlarr, grabRelease, getLibrarianBooks, requestViaLibrarian } from '@/utils/seriesRequests'
+import { AUDIBLE_REGIONS, getConfig, saveConfig, isProwlarrConfigured, testProwlarr, findAudibleSeriesAsin, getAudibleSeriesBooks, buildSeriesStatus, searchProwlarr, grabRelease, requestViaLibrarian } from '@/utils/seriesRequests'
 
 export default {
   async asyncData({ params, app, store, redirect, route }) {
@@ -198,10 +198,12 @@ export default {
   },
   methods: {
     statusText(book) {
-      if (book.status === 'owned') return book.libraryItemId || book.requestedInfo?.source !== 'Librarian' ? 'In your library' : 'Downloaded by Librarian, Audiobookshelf will pick it up'
+      if (book.status === 'owned') return book.libraryItemId || book.requestedInfo?.source !== 'Librarian' ? 'In your library' : 'Added by Librarian'
       if (book.status === 'upcoming') return `Coming ${new Date(book.releaseDate).toLocaleDateString()}`
       if (book.status === 'requested' && book.requestedInfo?.source === 'Librarian') {
-        return { wanted: 'Wanted in Librarian, searching', snatched: 'Downloading (Librarian)' }[book.requestedInfo.state]
+        const { state, progress } = book.requestedInfo
+        if (state === 'downloading') return `Downloading${progress != null ? ' ' + Math.round(progress) + '%' : ''} (Librarian)`
+        return { not_found: 'Requested in Librarian, still looking', processing: 'Finishing the download (Librarian)', adding: 'Being added to your library (Librarian)' }[state] || 'Requested in Librarian, searching'
       }
       if (book.status === 'requested') {
         const date = book.requestedInfo?.date ? new Date(book.requestedInfo.date).toLocaleDateString() : ''
@@ -257,20 +259,19 @@ export default {
         }
 
         this.loadingText = 'Checking Librarian...'
-        // Starts Pocket Librarian if it's off (and auto-start is on), so requests go through it
-        if (this.$librarian.isLocal && this.$store.state.librarian.config.autoStart !== false && !(await this.$librarian.ping()).online) this.loadingText = 'Starting Librarian...'
-        await this.$librarian.ensureRunning()
-        const ping = await this.$librarian.ping()
-        this.librarianOnline = ping.online && !(ping.auth && !ping.authed)
-        let librarianBooks = null
+        this.librarianOnline = this.$librarian.signedIn && (await this.$librarian.reachable())
+        let librarianRequests = null
         if (this.librarianOnline) {
-          librarianBooks = await getLibrarianBooks(this.$librarian, this.authorName || seriesBooks[0].authorName).catch((error) => {
-            console.error('[SeriesMissing] Failed to read Librarian books', error)
-            return null
-          })
+          // My requests, to show which of these are already on the way
+          librarianRequests = await Promise.all([this.$librarian.refreshOpen(), this.$librarian.loadDone()])
+            .then(([open, done]) => [...open, ...done])
+            .catch((error) => {
+              console.error('[SeriesMissing] Failed to read Librarian requests', error)
+              return null
+            })
         }
         if (this.prowlarrConfigured) this.loadingText = 'Checking Prowlarr...'
-        const result = await buildSeriesStatus(this.config, seriesBooks, this.ownedBooks, this.authorName, { librarianBooks })
+        const result = await buildSeriesStatus(this.config, seriesBooks, this.ownedBooks, this.authorName, { librarianRequests })
         this.books = result.books
         this.counts = result.counts
         this.historyError = result.historyError
@@ -283,7 +284,7 @@ export default {
     },
     openBook(book) {
       if (book.libraryItemId) this.$router.push(`/item/${book.libraryItemId}`)
-      else if (book.librarianBookId && this.librarianOnline) this.$librarian.openBook(book.librarianBookId)
+      else if (book.librarianRequestId) this.$router.push('/librarian/requests')
     },
     requestOne(book) {
       if (this.librarianOnline) return this.requestLibrarian(book)
@@ -292,10 +293,9 @@ export default {
     async requestLibrarian(book, quiet = false) {
       this.requestingAsin = book.asin
       try {
-        const id = await requestViaLibrarian(this.$librarian, book, this.authorName, this.series.name)
-        this.markRequestedLibrarian(book, id)
-        if (!quiet) this.$toast.success(`Wanted ${book.title}. Librarian is searching for it.`)
-        this.$librarian.changed({ bookId: id })
+        const res = await requestViaLibrarian(this.$librarian, book, this.authorName)
+        this.markRequestedLibrarian(book, res)
+        if (!quiet) this.$toast.success(res.state === 'owned' ? `${book.title} is already in your library` : `Requested ${book.title}. Librarian is looking for it.`)
         return true
       } catch (error) {
         if (quiet) throw error
@@ -305,16 +305,22 @@ export default {
         this.requestingAsin = null
       }
     },
-    markRequestedLibrarian(book, id) {
+    markRequestedLibrarian(book, res) {
       const target = this.books.find((b) => b.asin === book.asin)
       if (!target) return
-      if (target.status === 'missing') {
-        this.counts.missing--
-        this.counts.requested++
+      const status = res.state === 'owned' ? 'owned' : 'requested'
+      if (target.status !== status && this.counts[target.status] !== undefined) {
+        this.counts[target.status]--
+        this.counts[status]++
       }
-      target.status = 'requested'
-      target.librarianBookId = id
-      target.requestedInfo = { source: 'Librarian', state: 'wanted', bookId: id }
+      target.status = status
+      if (status === 'owned') {
+        target.libraryItemId = res.libraryItemId || null
+        target.requestedInfo = null
+      } else {
+        target.librarianRequestId = res.requestId
+        target.requestedInfo = { source: 'Librarian', state: res.state, requestId: res.requestId }
+      }
     },
     async openReleasePicker(book) {
       this.picker = { book, loading: true, error: '', releases: [], showAll: false }
@@ -363,7 +369,7 @@ export default {
       if (!missing.length) return
       const { value } = await Dialog.confirm({
         title: 'Request rest of series',
-        message: `${this.librarianOnline ? 'Want these in Librarian, which searches and downloads them' : 'Search Prowlarr and request the best release'} for ${missing.length} missing book${missing.length > 1 ? 's' : ''}?\n\n${missing.map((b) => `${b.sequence ? '#' + b.sequence + ' ' : ''}${b.title}`).join('\n')}`
+        message: `${this.librarianOnline ? 'Request these from Librarian, which finds and downloads them' : 'Search Prowlarr and request the best release'} for ${missing.length} missing book${missing.length > 1 ? 's' : ''}?\n\n${missing.map((b) => `${b.sequence ? '#' + b.sequence + ' ' : ''}${b.title}`).join('\n')}`
       })
       if (!value) return
 

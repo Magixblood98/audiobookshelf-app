@@ -86,6 +86,8 @@
           <p v-else class="text-center text-lg">{{ $strings.MessageDownloading }} ({{ Math.round(downloadItem.itemProgress * 100) }}%)</p>
         </div>
 
+        <librarian-follow-buttons v-if="!isPodcast && serverLibraryItemId" :library-item-id="serverLibraryItemId" class="mb-2" />
+
         <!-- metadata -->
         <div id="metadata" class="grid gap-2 my-2" style>
           <div v-if="podcastAuthor || bookAuthors?.length" class="text-fg-muted uppercase text-sm">{{ $strings.LabelAuthor }}</div>

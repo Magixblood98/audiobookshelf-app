@@ -24,7 +24,7 @@ import com.audiobookshelf.app.plugins.AbsDatabase
 import com.audiobookshelf.app.plugins.AbsDownloader
 import com.audiobookshelf.app.plugins.AbsFileSystem
 import com.audiobookshelf.app.plugins.AbsLogger
-import com.audiobookshelf.app.plugins.TermuxRunner
+import com.audiobookshelf.app.plugins.AppLinks
 import com.audiobookshelf.app.plugins.TailscaleControl
 import com.getcapacitor.BridgeActivity
 
@@ -51,7 +51,7 @@ class MainActivity : BridgeActivity() {
     registerPlugin(AbsFileSystem::class.java)
     registerPlugin(AbsDatabase::class.java)
     registerPlugin(AbsLogger::class.java)
-    registerPlugin(TermuxRunner::class.java)
+    registerPlugin(AppLinks::class.java)
     registerPlugin(TailscaleControl::class.java)
 
     super.onCreate(savedInstanceState)

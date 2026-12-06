@@ -11,7 +11,7 @@
     <modals-rssfeeds-rss-feed-modal />
     <app-side-drawer :key="currentLang" />
     <readers-reader />
-    <librarian-sheet-host />
+    <librarian-watcher />
     <listening-controller />
   </div>
 </template>
@@ -352,6 +352,8 @@ export default {
   },
   async mounted() {
     this.$eventBus.$on('change-lang', this.changeLanguage)
+    // e.g. Librarian after turning Tailscale on, when the app started without reaching the server
+    this.$eventBus.$on('attempt-connection', this.attemptConnection)
     document.addEventListener('visibilitychange', this.visibilityChanged)
 
     this.$socket.on('user_updated', this.userUpdated)
@@ -388,6 +390,7 @@ export default {
   },
   beforeDestroy() {
     this.$eventBus.$off('change-lang', this.changeLanguage)
+    this.$eventBus.$off('attempt-connection', this.attemptConnection)
     document.removeEventListener('visibilitychange', this.visibilityChanged)
     this.$socket.off('user_updated', this.userUpdated)
     this.$socket.off('user_media_progress_updated', this.userMediaProgressUpdated)

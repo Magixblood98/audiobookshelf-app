@@ -1,182 +1,151 @@
 <template>
-  <librarian-page title="Library" tab="library" @retry="load">
-    <template v-if="status">
-      <div v-for="w in status.warnings || []" :key="w.id" class="mx-4 mt-3 p-3 rounded-xl bg-bg-hover/40 border-l-4 lib-border-want text-sm">
-        {{ w.text }}
-        <nuxt-link v-if="w.href" :to="fixLink(w.href)" class="font-semibold lib-text-want ml-1">Fix it</nuxt-link>
+  <librarian-page title="Find audiobooks" tab="find" :poll="hasActive" @poll="refreshRequests" @retry="retry">
+    <div class="px-4 pt-3 pb-2">
+      <form class="relative" role="search" @submit.prevent="searchNow">
+        <span class="material-symbols absolute left-3 top-1/2 -translate-y-1/2 text-fg-muted pointer-events-none" aria-hidden="true">search</span>
+        <input ref="input" v-model="query" type="search" enterkeyhint="search" class="lib-input lib-search" placeholder="Title, author or series" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Search for audiobooks" />
+        <span v-if="searching" class="lib-spinner absolute right-3.5 top-1/2 -translate-y-1/2 text-fg-muted" role="status" aria-label="Searching" />
+        <button v-else-if="query" type="button" class="material-symbols absolute right-1.5 top-1/2 -translate-y-1/2 p-1.5 text-fg-muted" aria-label="Clear the search" @click="clear">close</button>
+      </form>
+    </div>
+
+    <p v-if="error" class="mx-4 mt-1 text-sm text-error">
+      {{ error }}<button type="button" class="underline ml-2" @click="searchNow">Try again</button>
+    </p>
+
+    <template v-if="showResults">
+      <div v-if="results.length" class="border-t border-border mt-1">
+        <librarian-result-row v-for="r in results" :key="r.key" :result="r" :busy="!!getting[r.key]" @get="get(r)" />
       </div>
-
-      <section v-if="!setupDone" class="mx-4 mt-4 p-4 rounded-2xl bg-bg-hover/40">
-        <h2 class="lib-serif text-lg font-semibold">Three steps to your first book</h2>
-        <p class="text-sm text-fg-muted mt-1">Pocket Librarian asks your indexers for releases, hands the best one to your download service, then files the book in your library folder.</p>
-        <ol class="mt-3">
-          <li v-for="(s, i) in setupSteps" :key="i" class="flex items-center gap-3 py-2.5 border-t border-border" :class="s.done ? 'text-fg-muted' : ''">
-            <span class="flex-none w-7 h-7 rounded-full grid place-items-center text-sm border border-border" :class="s.done ? 'lib-bg-want' : ''">{{ s.done ? '✓' : i + 1 }}</span>
-            <span class="flex-grow">{{ s.text }}</span>
-            <nuxt-link v-if="!s.done" :to="s.to" class="lib-btn small">{{ s.btn }}</nuxt-link>
-          </li>
-        </ol>
-      </section>
-
-      <div v-if="status.counts.books" class="px-4 pt-4 pb-3">
-        <librarian-seg :options="[['authors', 'Authors'], ['books', 'Books']]" :value="tab" @input="setTab" />
+      <div v-else-if="!searching" class="px-8 py-12 text-center">
+        <h2 class="lib-serif text-xl font-semibold">Nothing found for “{{ lastQuery }}”</h2>
+        <p class="text-fg-muted mt-2">Try just the title, or the author’s last name.</p>
       </div>
     </template>
 
-    <!-- Authors -->
-    <template v-if="tab === 'authors'">
-      <p v-if="loading && !authors" class="py-8 text-center text-fg-muted">Loading…</p>
-      <div v-else-if="authors && !authors.length" class="px-8 py-12 text-center">
-        <h2 class="lib-serif text-xl font-semibold">Your shelves are empty</h2>
-        <p class="text-fg-muted mt-2">Follow an author and their books appear here, ready to want as ebooks or audiobooks.</p>
-        <nuxt-link to="/librarian/discover" class="lib-btn primary mt-5">Find an author</nuxt-link>
-      </div>
-      <template v-else-if="authors">
-        <div v-if="authors.length > 7" class="px-4 pb-3">
-          <input v-model="filter" type="search" class="lib-input" placeholder="Filter authors" autocomplete="off" />
-        </div>
-        <div class="border-t border-border">
-          <nuxt-link v-for="a in filteredAuthors" :key="a.id" :to="'/librarian/author/' + a.id" class="flex items-center gap-3.5 px-4 py-3 border-b border-border">
-            <librarian-avatar :url="a.photo_url" :name="a.name" />
-            <div class="flex-grow min-w-0">
-              <p class="lib-serif font-semibold">{{ a.name }}</p>
-              <librarian-spine-bar v-if="a.total" :code="a.spine" />
-              <p class="text-sm text-fg-muted mt-0.5">{{ authorSummary(a) }}</p>
-            </div>
-            <span class="material-symbols text-fg-muted">chevron_right</span>
-          </nuxt-link>
-        </div>
-      </template>
-    </template>
-
-    <!-- Books -->
-    <template v-else>
-      <div class="px-4 pb-3">
-        <librarian-seg :options="bookFilters" :value="bookFilter" @input="setBookFilter" />
-      </div>
-      <div v-if="books && !books.length" class="px-8 py-12 text-center">
-        <h2 class="lib-serif text-xl font-semibold">{{ emptyText[bookFilter][0] }}</h2>
-        <p class="text-fg-muted mt-2">{{ emptyText[bookFilter][1] }}</p>
-        <nuxt-link to="/librarian/discover" class="lib-btn primary mt-5">Discover books</nuxt-link>
-      </div>
-      <div v-else-if="books" class="border-t border-border">
-        <librarian-book-row v-for="b in books" :key="b.id" :book="b" show-author />
-      </div>
-      <div class="text-center p-3">
-        <button v-if="books && books.length < booksTotal" type="button" class="lib-btn quiet" :disabled="loading" @click="loadBooks(true)">Show more ({{ booksTotal - books.length }} left)</button>
-      </div>
-    </template>
+    <div v-else-if="!searching && !error" class="px-8 py-12 text-center">
+      <span class="material-symbols text-5xl lib-text-want" aria-hidden="true">travel_explore</span>
+      <h2 class="lib-serif text-xl font-semibold mt-2">Find an audiobook</h2>
+      <p class="text-fg-muted mt-2">Search by title, author or series. Tap Get on one you don’t have, and your server finds it, downloads it and adds it to your library.</p>
+      <nuxt-link v-if="openCount" to="/librarian/requests" class="lib-btn mt-5">{{ openCount }} request{{ openCount === 1 ? '' : 's' }} in progress</nuxt-link>
+    </div>
   </librarian-page>
 </template>
 
 <script>
+import { ACTIVE } from '@/utils/librarian'
+
+/** Find audiobooks that aren't in the library and "Get" them */
 export default {
   data() {
     return {
-      tab: 'authors',
-      authors: null,
-      filter: '',
-      books: null,
-      booksTotal: 0,
-      bookFilter: 'have',
-      loading: false,
-      poll: null,
-      bookFilters: [
-        ['have', 'In library'],
-        ['wanted', 'Wanted'],
-        ['snatched', 'Downloading'],
-        ['tracked', 'Everything']
-      ],
-      emptyText: {
-        have: ['Nothing in your library yet', 'Books land here once they’ve downloaded, or when a folder scan finds them.'],
-        wanted: ['Nothing wanted', 'Tap Want on a book to have it searched for.'],
-        snatched: ['Nothing downloading', 'Downloads in progress show up here.'],
-        tracked: ['No books yet', 'Follow an author or add a single book.']
-      }
+      query: this.$store.state.librarian.search.query || '',
+      searching: false,
+      error: '',
+      seq: 0,
+      timer: null,
+      getting: {}
     }
   },
   computed: {
-    status() {
-      return this.$store.state.librarian.status
+    results() {
+      return this.$store.state.librarian.search.results
     },
-    setupSteps() {
-      const s = this.status?.setup || {}
-      return [
-        { done: s.indexer, text: 'Connect Prowlarr or another indexer', btn: 'Add indexer', to: '/librarian/settings/indexers' },
-        { done: s.client, text: 'Choose how downloads happen', btn: 'Set up', to: '/librarian/settings/downloads' },
-        { done: s.author, text: 'Follow an author', btn: 'Find one', to: '/librarian/discover' }
-      ]
+    lastQuery() {
+      return this.$store.state.librarian.search.query
     },
-    setupDone() {
-      return this.setupSteps.every((s) => s.done)
+    showResults() {
+      return !!this.results && this.query.trim().length >= 2
     },
-    filteredAuthors() {
-      const q = this.filter.trim().toLowerCase()
-      return (this.authors || []).filter((a) => !q || a.name.toLowerCase().includes(q))
+    openCount() {
+      return this.$store.getters['librarian/openCount']
+    },
+    /** Results whose request is moving along: keep their progress fresh */
+    hasActive() {
+      return (this.results || []).some((r) => {
+        const live = this.$store.getters['librarian/request'](r.request_id)
+        return ACTIVE.includes(live ? live.state : r.state)
+      })
+    }
+  },
+  watch: {
+    query(q) {
+      clearTimeout(this.timer)
+      this.error = ''
+      const text = q.trim()
+      if (!text) {
+        this.seq++
+        this.searching = false
+        this.$store.commit('librarian/setSearch', { query: '', results: null })
+        return
+      }
+      if (text.length < 2) return
+      this.timer = setTimeout(() => this.runSearch(text), 400)
     }
   },
   methods: {
-    fixLink(href) {
-      // Pocket Librarian links look like #/settings/library
-      return '/librarian' + href.replace(/^#/, '')
+    searchNow() {
+      clearTimeout(this.timer)
+      const text = this.query.trim()
+      if (text.length < 2) return
+      if (this.$refs.input) this.$refs.input.blur() // put the keyboard away
+      this.runSearch(text, true)
     },
-    authorSummary(a) {
-      if (a.refreshing && !a.total) return 'Fetching books from Open Library…'
-      const parts = [`${a.have} of ${a.total} in library`]
-      if (a.wanted) parts.push(`${a.wanted} wanted`)
-      if (a.active) parts.push(`${a.active} downloading`)
-      if (!a.followed) parts.push('not following')
-      return parts.join(', ')
-    },
-    setTab(t) {
-      this.tab = t
-      this.$router.replace({ query: t === 'books' ? { tab: 'books' } : {} })
-      this.load()
-    },
-    setBookFilter(f) {
-      this.bookFilter = f
-      this.loadBooks()
-    },
-    async load() {
-      if (this.tab === 'books') return this.loadBooks()
-      this.loading = true
+    async runSearch(text, force = false) {
+      if (!force && text === this.lastQuery && this.results) return
+      const seq = ++this.seq
+      this.searching = true
+      this.error = ''
       try {
-        const d = await this.$librarian.get('/api/authors')
-        this.authors = d.authors
-        clearInterval(this.poll)
-        if (this.authors.some((a) => a.refreshing)) this.poll = setInterval(() => !document.hidden && this.load(), 3000)
+        const res = await this.$librarian.search(text)
+        if (seq !== this.seq) return
+        this.$store.commit('librarian/setSearch', { query: text, results: res?.results || [] })
       } catch (error) {
-        if (!error.offline && !error.login) this.$toast.error(error.message)
+        if (seq !== this.seq) return
+        // "Can't reach your server" is shown by the banner above, with a way to fix it
+        this.error = error.offline ? '' : error.message
       } finally {
-        this.loading = false
+        if (seq === this.seq) this.searching = false
       }
     },
-    async loadBooks(more = false) {
-      this.loading = true
-      try {
-        const offset = more ? this.books.length : 0
-        const f = this.bookFilter
-        const d = await this.$librarian.get(`/api/books?status=${f}&sort=${f === 'have' ? 'recent' : 'title'}&limit=60&offset=${offset}`)
-        this.books = more ? [...this.books, ...d.books] : d.books
-        this.booksTotal = d.total
-      } catch (error) {
-        if (!error.offline && !error.login) this.$toast.error(error.message)
-      } finally {
-        this.loading = false
-      }
+    clear() {
+      this.query = ''
+      this.$nextTick(() => this.$refs.input && this.$refs.input.focus())
     },
-    onChanged() {
-      this.load()
+    retry() {
+      const text = this.query.trim()
+      if (text.length >= 2 && (this.error || !this.results || text !== this.lastQuery)) this.runSearch(text, true)
+      this.refreshRequests()
+    },
+    refreshRequests() {
+      if (this.$librarian.signedIn) this.$librarian.refreshOpen().catch(() => {})
+    },
+    async get(r) {
+      if (this.getting[r.key]) return
+      this.$set(this.getting, r.key, true)
+      try {
+        const res = await this.$librarian.request(r)
+        if (res?.state === 'owned') {
+          this.$store.commit('librarian/patchResult', { key: r.key, patch: { state: 'owned', library_item_id: res.library_item_id } })
+          this.$toast.info(`${r.title} is already in your library`)
+        } else if (res?.id) {
+          this.$store.commit('librarian/patchResult', { key: r.key, patch: { state: res.state, request_id: res.id, library_item_id: res.library_item_id || null } })
+          this.$toast.success(`Requested ${r.title}. Your server is looking for it now.`)
+        }
+      } catch (error) {
+        this.$toast.error(error.offline ? 'Couldn’t reach your server, so nothing was requested.' : error.message)
+      } finally {
+        this.$delete(this.getting, r.key)
+      }
     }
   },
   mounted() {
-    if (this.$route.query.tab === 'books') this.tab = 'books'
-    this.load()
-    this.$eventBus.$on('librarian-changed', this.onChanged)
+    const text = this.query.trim()
+    if (!this.results && text.length >= 2) this.runSearch(text)
+    if (this.$store.state.librarian.open === null) this.refreshRequests()
   },
   beforeDestroy() {
-    clearInterval(this.poll)
-    this.$eventBus.$off('librarian-changed', this.onChanged)
+    clearTimeout(this.timer)
   }
 }
 </script>

@@ -150,9 +150,9 @@ export default {
         )
       }
 
-      if (!this.isPodcast && this.title) {
+      if (!this.isPodcast && this.firstAuthor) {
         items.push({
-          text: 'Find in Librarian',
+          text: `Find more by ${this.firstAuthor}`,
           value: 'librarian',
           icon: 'local_library'
         })
@@ -232,6 +232,9 @@ export default {
     },
     mediaMetadata() {
       return this.media.metadata || {}
+    },
+    firstAuthor() {
+      return (this.mediaMetadata.authors?.[0]?.name || this.mediaMetadata.authorName || '').split(',')[0].trim()
     },
     queueId() {
       return this.libraryItem ? (String(this.libraryItem.id).startsWith('local') ? this.libraryItem.libraryItemId || this.libraryItem.id : this.libraryItem.id) : null
@@ -339,18 +342,10 @@ export default {
       const entry = await this.$listening.enqueue(item, { next })
       this.$toast.success(next ? `${entry.title} plays next` : `Added ${entry.title} to Up Next`)
     },
-    async findInLibrarian() {
-      const author = this.mediaMetadata.authorName || this.mediaMetadata.authors?.[0]?.name
-      try {
-        if (!(await this.$librarian.ensureRunning())) throw Object.assign(new Error('offline'), { offline: true })
-        await this.$librarian.findBook(this.title, author)
-      } catch (error) {
-        if (error.offline) {
-          this.$toast.error('Librarian isn’t running. Open Librarian from the menu to start it.')
-        } else {
-          this.$toast.error(error.message)
-        }
-      }
+    /** Librarian's Find screen, searching for this author's audiobooks */
+    findInLibrarian() {
+      this.$store.commit('librarian/setSearch', { query: this.firstAuthor, results: null })
+      this.$router.push('/librarian')
     },
     async toggleFinished() {
       await this.$hapticsImpact()
