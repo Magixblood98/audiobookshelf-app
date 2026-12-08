@@ -1,136 +1,276 @@
 <template>
-  <div class="w-full h-full relative">
-    <div class="w-full h-full overflow-y-auto px-3 py-5">
-      <div class="flex items-center">
-        <span class="material-symbols text-2xl pr-2" @click="$router.back()">arrow_back</span>
-        <h1 class="text-xl font-sans truncate flex-grow">{{ series.name }}</h1>
-        <span class="material-symbols text-2xl px-2" :class="loading ? 'opacity-50' : ''" @click="load">refresh</span>
-        <span class="material-symbols text-2xl pl-2" @click="openSettings">settings</span>
+  <div class="w-full h-full flex flex-col bg-bg relative">
+    <!-- Sticky Header -->
+    <div class="flex-none bg-bg border-b border-border/70 px-3 pt-3 pb-2.5">
+      <div class="flex items-center gap-1">
+        <button type="button" class="abs-icon-btn flex-none -ml-1" aria-label="Back" @click="$router.back()">
+          <span class="material-symbols text-2xl">arrow_back</span>
+        </button>
+        <div class="flex-grow min-w-0 px-1">
+          <h1 class="lib-serif text-lg font-semibold truncate leading-snug">{{ series.name }}</h1>
+          <p v-if="authorName" class="text-xs text-fg-muted truncate">{{ authorName }}</p>
+        </div>
+        <button type="button" class="abs-icon-btn flex-none" aria-label="Refresh" :disabled="loading" @click="load">
+          <span class="material-symbols text-xl" :class="loading ? 'animate-spin opacity-60' : ''">refresh</span>
+        </button>
+        <button type="button" class="abs-icon-btn flex-none" aria-label="Settings" @click="openSettings">
+          <span class="material-symbols text-xl">settings</span>
+        </button>
       </div>
-      <p v-if="authorName" class="text-sm text-fg-muted pl-8">{{ authorName }}</p>
+    </div>
 
-      <!-- Where requests go -->
-      <p v-if="librarianOnline" class="mt-3 text-xs text-fg-muted flex items-center"><span class="material-symbols text-base mr-1 lib-text-want">local_library</span>Requests go to Librarian on your server, which finds and downloads them.</p>
-      <div v-else-if="!loadingConfig && !loading && !canRequest" class="mt-4 p-3 rounded-md border border-warning bg-warning bg-opacity-10 text-sm">
-        Librarian on your server can’t be reached right now, so books can’t be requested. Try again once it’s back, or connect Prowlarr directly.
-        <div class="flex gap-2 mt-2">
-          <ui-btn small color="primary" @click="$router.push('/librarian')">Open Librarian</ui-btn>
-          <ui-btn small color="bg" @click="openSettings">Set up Prowlarr</ui-btn>
+    <div class="flex-grow overflow-y-auto px-4 py-4 pb-10">
+      <!-- Status banner when neither Librarian nor Prowlarr is available -->
+      <div v-if="!librarianOnline && !loadingConfig && !loading && !canRequest" class="mb-4 p-4 abs-card border-l-4 border-warning">
+        <p class="text-sm font-medium">Can’t request books right now</p>
+        <p class="text-xs text-fg-muted mt-1 leading-relaxed">Librarian on your server isn’t reachable. Reconnect to Librarian or configure Prowlarr directly.</p>
+        <div class="flex flex-wrap gap-2 mt-3">
+          <button type="button" class="lib-btn small primary pill" @click="$router.push('/librarian')">Open Librarian</button>
+          <button type="button" class="lib-btn small pill" @click="openSettings">Set up Prowlarr</button>
         </div>
       </div>
-      <p v-if="historyError" class="mt-3 text-xs text-error">Couldn't read Prowlarr history: {{ historyError }}</p>
 
-      <div v-if="loading" class="py-16 flex flex-col items-center">
-        <ui-loading-indicator />
-        <p class="text-sm text-fg-muted mt-4">{{ loadingText }}</p>
+      <p v-if="historyError" class="mb-3 px-3.5 py-2.5 abs-card text-xs text-error">Couldn’t read Prowlarr history: {{ historyError }}</p>
+
+      <!-- Loading state -->
+      <div v-if="loading" class="space-y-3">
+        <div class="abs-card p-4 space-y-3">
+          <div class="flex items-center gap-3">
+            <span class="lib-spinner lib-text-want" aria-hidden="true" />
+            <p class="text-sm font-medium">{{ loadingText || 'Loading series…' }}</p>
+          </div>
+          <div class="abs-skel h-2.5 w-full rounded-full" />
+        </div>
+        <div v-for="n in 4" :key="n" class="abs-card p-3 flex items-center gap-3">
+          <div class="abs-skel flex-none" style="width: 46px; height: 68px" />
+          <div class="flex-grow space-y-2">
+            <div class="abs-skel h-4 w-3/4" />
+            <div class="abs-skel h-3 w-1/3" />
+          </div>
+        </div>
       </div>
 
-      <div v-else-if="errorText" class="py-10 text-center">
-        <p class="text-error">{{ errorText }}</p>
+      <div v-else-if="errorText" class="abs-card p-6 text-center">
+        <span class="material-symbols text-4xl text-error opacity-80" aria-hidden="true">error_outline</span>
+        <p class="text-sm text-fg mt-2 leading-relaxed">{{ errorText }}</p>
+        <div class="flex justify-center gap-2 mt-4">
+          <button type="button" class="lib-btn small pill" @click="load">Try again</button>
+          <button type="button" class="lib-btn small primary pill" @click="openSettings">Change Audible store</button>
+        </div>
       </div>
 
       <template v-else-if="books.length">
-        <!-- Summary -->
-        <div class="mt-5 grid grid-cols-4 gap-2 text-center">
-          <div class="rounded-md bg-bg-hover py-2">
-            <p class="text-xl font-semibold">{{ counts.total }}</p>
-            <p class="text-xxs uppercase text-fg-muted">In series</p>
+        <!-- Hero completion card -->
+        <div class="abs-card p-4">
+          <div class="flex items-baseline justify-between gap-2">
+            <div>
+              <p class="text-xs font-semibold uppercase tracking-wider text-fg-muted">Series completion</p>
+              <p class="text-lg font-semibold mt-0.5">
+                <template v-if="counts.missing + counts.requested === 0">Complete series</template>
+                <template v-else>{{ counts.owned }} of {{ counts.total }} in library</template>
+              </p>
+            </div>
+            <span class="text-xl font-bold tabular-nums" :class="completionPct === 100 ? 'text-success' : 'lib-text-want'">{{ completionPct }}%</span>
           </div>
-          <div class="rounded-md bg-bg-hover py-2">
-            <p class="text-xl font-semibold text-success">{{ counts.owned }}</p>
-            <p class="text-xxs uppercase text-fg-muted">In library</p>
-          </div>
-          <div class="rounded-md bg-bg-hover py-2">
-            <p class="text-xl font-semibold text-error">{{ counts.missing }}</p>
-            <p class="text-xxs uppercase text-fg-muted">Missing</p>
-          </div>
-          <div class="rounded-md bg-bg-hover py-2">
-            <p class="text-xl font-semibold text-info">{{ counts.requested }}</p>
-            <p class="text-xxs uppercase text-fg-muted">Requested</p>
-          </div>
-        </div>
-        <p class="text-sm text-fg-muted mt-3 text-center">
-          <template v-if="counts.missing + counts.requested === 0">You have the whole series.</template>
-          <template v-else>Missing {{ counts.missing + counts.requested }} of {{ counts.total }} books ({{ counts.requested }} requested, {{ counts.missing }} not requested)</template>
-          <template v-if="counts.upcoming"> · {{ counts.upcoming }} upcoming</template>
-        </p>
 
-        <ui-btn v-if="counts.missing && canRequest" color="success" class="w-full mt-4 flex items-center justify-center" :loading="requestingAll" @click="requestAllMissing">
-          <span class="material-symbols text-xl pr-2">playlist_add</span>
-          Request rest of series ({{ counts.missing }})
-        </ui-btn>
+          <!-- Segmented completion bar -->
+          <div class="h-2.5 w-full rounded-full overflow-hidden flex mt-3" style="background: var(--abs-surface-2)" role="progressbar" :aria-valuenow="completionPct" aria-valuemin="0" aria-valuemax="100">
+            <div v-if="ownedPct" class="h-full bg-success transition-all duration-500" :style="{ width: ownedPct + '%' }" />
+            <div v-if="requestedPct" class="h-full transition-all duration-500" :style="{ width: requestedPct + '%', background: 'var(--lib-get)' }" />
+          </div>
+
+          <!-- Legend pills -->
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-1 mt-2.5 text-xs text-fg-muted">
+            <span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-success" />{{ counts.owned }} owned</span>
+            <span v-if="counts.requested" class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full" style="background: var(--lib-get)" />{{ counts.requested }} requested</span>
+            <span v-if="counts.missing" class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-error" />{{ counts.missing }} missing</span>
+            <span v-if="counts.upcoming" class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-fg-muted opacity-50" />{{ counts.upcoming }} upcoming</span>
+          </div>
+
+          <!-- Actions row -->
+          <div class="flex flex-wrap gap-2 mt-4">
+            <button
+              v-if="counts.missing && canRequest"
+              type="button"
+              class="lib-btn primary flex-grow"
+              :disabled="requestingAll"
+              @click="requestAllMissing"
+            >
+              <span v-if="requestingAll" class="lib-spinner small" aria-hidden="true" />
+              <span v-else class="material-symbols">playlist_add</span>
+              {{ requestingAll ? batchProgressText : `Request missing (${counts.missing})` }}
+            </button>
+
+            <button
+              v-if="librarianOnline"
+              type="button"
+              class="lib-btn pill lib-follow"
+              :class="{ on: !!seriesFollow }"
+              :disabled="followBusy"
+              @click="toggleSeriesFollow"
+            >
+              <span v-if="followBusy" class="lib-spinner small" aria-hidden="true" />
+              <span v-else class="material-symbols">{{ seriesFollow ? 'check' : 'bookmark_add' }}</span>
+              {{ seriesFollow ? 'Following' : 'Follow series' }}
+            </button>
+          </div>
+
+          <p v-if="librarianOnline" class="mt-2.5 text-xxs text-fg-muted flex items-center gap-1">
+            <span class="material-symbols text-sm lib-text-want">local_library</span>
+            Requests go straight to Librarian on your server.
+          </p>
+        </div>
+
+        <!-- Interactive filter chips -->
+        <div class="abs-chips mt-4 pb-1">
+          <button v-for="f in filterTabs" :key="f.id" type="button" class="abs-pill" :class="{ on: filter === f.id }" @click="filter = f.id">
+            <span>{{ f.label }}</span>
+            <span class="opacity-65 text-xs">{{ f.count }}</span>
+          </button>
+        </div>
 
         <!-- Book list -->
-        <div class="mt-5">
-          <div v-for="book in books" :key="book.asin" class="flex items-center py-2 border-b border-border">
-            <div class="w-12 h-12 flex-shrink-0 rounded overflow-hidden bg-bg-hover" @click="openBook(book)">
-              <img v-if="book.cover" :src="book.cover" class="w-full h-full object-cover" loading="lazy" />
+        <div class="mt-3 space-y-2.5">
+          <div
+            v-for="book in filteredBooks"
+            :key="book.asin"
+            class="abs-card abs-card-interactive flex items-center gap-3 p-3"
+            :class="{ 'opacity-65': book.status === 'upcoming' }"
+          >
+            <div class="flex-none cursor-pointer" @click="openBook(book)">
+              <librarian-cover :cover="book.cover" :title="book.title" />
             </div>
-            <div class="flex-grow min-w-0 px-3" @click="openBook(book)">
-              <p class="text-sm truncate">
-                <span v-if="book.sequence" class="text-fg-muted">#{{ book.sequence }}</span>
-                {{ book.title }}
+            <div class="flex-grow min-w-0 cursor-pointer" @click="openBook(book)">
+              <div class="flex items-center gap-1.5">
+                <span v-if="book.sequence" class="px-1.5 py-0.5 rounded text-xxs font-semibold flex-none" style="background: var(--abs-surface-2)">#{{ book.sequence }}</span>
+                <p class="lib-serif text-[15px] font-semibold leading-snug truncate">{{ book.title }}</p>
+              </div>
+              <p class="text-xs mt-1 flex items-center gap-1" :class="statusColor(book.status)">
+                <span class="material-symbols text-sm leading-none" :class="{ fill: book.status === 'owned' }">{{ statusIcon(book.status) }}</span>
+                <span class="truncate">{{ statusText(book) }}</span>
               </p>
-              <p class="text-xs" :class="statusColor(book.status)">
-                {{ statusText(book) }}
-              </p>
+              <div
+                v-if="book.status === 'requested' && book.requestedInfo && book.requestedInfo.state === 'downloading'"
+                class="lib-bar"
+              >
+                <i :style="{ width: Math.max(3, Math.round(book.requestedInfo.progress || 0)) + '%' }" />
+              </div>
             </div>
-            <ui-btn v-if="book.status === 'missing' && canRequest" small color="primary" class="flex-shrink-0" :loading="requestingAsin === book.asin" @click="requestOne(book)">Request</ui-btn>
-            <span v-else-if="book.status === 'requested' && book.librarianRequestId" class="material-symbols text-xl text-fg-muted px-2" @click="openBook(book)">chevron_right</span>
-            <span v-else-if="book.status === 'requested' && prowlarrConfigured && !librarianOnline" class="material-symbols text-xl text-fg-muted px-2" @click="openReleasePicker(book)">refresh</span>
-            <span v-else-if="book.status === 'owned'" class="material-symbols text-xl text-success px-2 fill" @click="openBook(book)">check_circle</span>
+            <div class="flex-none">
+              <button
+                v-if="book.status === 'missing' && canRequest"
+                type="button"
+                class="lib-btn small primary pill"
+                :disabled="requestingAsin === book.asin || requestingAll"
+                @click.stop="requestOne(book)"
+              >
+                <span v-if="requestingAsin === book.asin" class="lib-spinner small" aria-hidden="true" />
+                <span v-else class="material-symbols text-base leading-none">download</span>
+                {{ requestingAsin === book.asin ? 'Sending' : 'Get' }}
+              </button>
+              <button v-else-if="book.status === 'requested' && book.librarianRequestId" type="button" class="abs-icon-btn" aria-label="View request" @click.stop="openBook(book)">
+                <span class="material-symbols text-xl lib-text-get">chevron_right</span>
+              </button>
+              <button v-else-if="book.status === 'requested' && prowlarrConfigured && !librarianOnline" type="button" class="abs-icon-btn" aria-label="Pick another release" @click.stop="openReleasePicker(book)">
+                <span class="material-symbols text-xl">refresh</span>
+              </button>
+              <button v-else-if="book.status === 'owned'" type="button" class="abs-icon-btn" aria-label="Open book" @click.stop="openBook(book)">
+                <span class="material-symbols text-xl text-success fill">check_circle</span>
+              </button>
+            </div>
           </div>
         </div>
-        <p class="text-xxs text-fg-muted mt-4 text-center">Series list from Audible ({{ config.audibleRegion.toUpperCase() }}). "Requested" = requested in Librarian, grabbed in Prowlarr, or requested from this app.</p>
+
+        <p class="text-xxs text-fg-muted mt-5 text-center leading-relaxed">
+          Series catalog from Audible ({{ config.audibleRegion.toUpperCase() }}).
+        </p>
       </template>
     </div>
 
-    <!-- Release picker -->
-    <div v-if="picker.book" class="fixed inset-0 z-50 bg-black bg-opacity-70 flex items-end" @click.self="closePicker">
-      <div class="w-full bg-bg rounded-t-xl flex flex-col" style="max-height: 80vh">
-        <div class="flex items-center p-3 border-b border-border">
-          <p class="flex-grow font-semibold truncate">{{ picker.book.title }}</p>
-          <span class="material-symbols text-2xl" @click="closePicker">close</span>
+    <!-- Release picker bottom sheet (Prowlarr fallback) -->
+    <div v-if="picker.book" class="fixed inset-0 z-50 bg-black/70 flex items-end" @click.self="closePicker">
+      <div class="w-full abs-sheet rounded-t-3xl flex flex-col" style="max-height: 82vh">
+        <div class="abs-sheet-handle" />
+        <div class="flex items-center px-4 py-2.5 border-b border-border/60">
+          <div class="flex-grow min-w-0 pr-2">
+            <p class="text-xxs uppercase tracking-wider text-fg-muted font-semibold">Pick a release</p>
+            <p class="lib-serif font-semibold truncate">{{ picker.book.title }}</p>
+          </div>
+          <button type="button" class="abs-icon-btn flex-none" aria-label="Close" @click="closePicker">
+            <span class="material-symbols text-xl">close</span>
+          </button>
         </div>
-        <div class="overflow-y-auto flex-grow">
-          <div v-if="picker.loading" class="py-10 flex justify-center"><ui-loading-indicator /></div>
+        <div class="overflow-y-auto flex-grow p-3 space-y-2">
+          <div v-if="picker.loading" class="py-10 flex flex-col items-center gap-3">
+            <span class="lib-spinner lib-text-want" />
+            <p class="text-xs text-fg-muted">Searching Prowlarr indexers…</p>
+          </div>
           <p v-else-if="picker.error" class="p-4 text-error text-sm">{{ picker.error }}</p>
-          <p v-else-if="!picker.releases.length" class="p-4 text-sm text-fg-muted">No releases found on your indexers.</p>
+          <p v-else-if="!picker.releases.length" class="p-6 text-center text-sm text-fg-muted">No releases found on your indexers.</p>
           <template v-else>
-            <div v-for="release in visibleReleases" :key="release.indexerId + release.guid" class="px-3 py-2 border-b border-border" :class="release.score < 0 ? 'opacity-60' : ''" @click="confirmGrab(release)">
-              <p class="text-sm break-words">{{ release.title }}</p>
-              <p class="text-xs text-fg-muted mt-0.5">
-                {{ release.indexer }} · {{ $bytesPretty(release.size || 0) }}
-                <template v-if="release.protocol === 'torrent'"> · {{ release.seeders || 0 }} seeders</template>
-                <template v-else> · usenet</template>
-                <span v-if="release.score < 0" class="text-warning"> · title doesn't match</span>
-              </p>
+            <div
+              v-for="release in visibleReleases"
+              :key="release.indexerId + release.guid"
+              class="abs-card abs-card-interactive p-3 cursor-pointer"
+              :class="release.score < 0 ? 'opacity-60' : ''"
+              @click="confirmGrab(release)"
+            >
+              <p class="text-sm font-medium break-words leading-snug">{{ release.title }}</p>
+              <div class="flex flex-wrap items-center gap-1.5 mt-2 text-xs text-fg-muted">
+                <span class="abs-pill" style="height: 24px; font-size: 11px">{{ release.indexer }}</span>
+                <span class="abs-pill" style="height: 24px; font-size: 11px">{{ $bytesPretty(release.size || 0) }}</span>
+                <span v-if="release.protocol === 'torrent'" class="abs-pill" :class="(release.seeders || 0) > 0 ? 'success' : 'warning'" style="height: 24px; font-size: 11px">
+                  {{ release.seeders || 0 }} seeders
+                </span>
+                <span v-else class="abs-pill get" style="height: 24px; font-size: 11px">Usenet</span>
+                <span v-if="release.score < 0" class="text-warning text-xxs ml-1">Title mismatch</span>
+              </div>
             </div>
-            <p v-if="hiddenReleaseCount" class="p-3 text-xs text-center text-info" @click="picker.showAll = true">Show {{ hiddenReleaseCount }} non-matching results</p>
+            <button v-if="hiddenReleaseCount" type="button" class="lib-btn quiet block text-xs" @click="picker.showAll = true">
+              Show {{ hiddenReleaseCount }} non-matching results
+            </button>
           </template>
         </div>
       </div>
     </div>
 
-    <!-- Settings -->
-    <div v-if="showSettings" class="fixed inset-0 z-50 bg-black bg-opacity-70 flex items-center justify-center px-4" @click.self="showSettings = false">
-      <div class="w-full bg-bg rounded-xl p-4">
-        <p class="font-semibold mb-3">Series requests</p>
-        <ui-text-input-with-label v-model="settingsForm.prowlarrUrl" label="Prowlarr address" placeholder="http://100.x.y.z:9696" :autofocus="false" />
-        <ui-text-input-with-label v-model="settingsForm.prowlarrApiKey" label="Prowlarr API key" class="mt-3" :autofocus="false" />
-        <p class="text-xxs text-fg-muted mt-1">Prowlarr → Settings → General → API Key. Requests are sent to the download client set up in Prowlarr → Settings → Download Clients.</p>
-        <div class="mt-3">
-          <p class="pb-0.5 text-sm font-semibold">Audible store (for series lists)</p>
-          <select v-model="settingsForm.audibleRegion" class="w-full bg-bg-hover border border-border rounded px-2 py-2">
-            <option v-for="region in audibleRegions" :key="region" :value="region">{{ region.toUpperCase() }}</option>
-          </select>
+    <!-- Settings bottom sheet -->
+    <div v-if="showSettings" class="fixed inset-0 z-50 bg-black/70 flex items-end sm:items-center justify-center" @click.self="showSettings = false">
+      <div class="w-full sm:max-w-md abs-sheet rounded-t-3xl sm:rounded-2xl p-5 pb-6">
+        <div class="abs-sheet-handle sm:hidden" />
+        <div class="flex items-center justify-between mb-4">
+          <h2 class="lib-serif text-lg font-semibold">Series request settings</h2>
+          <button type="button" class="abs-icon-btn -mr-1" aria-label="Close" @click="showSettings = false">
+            <span class="material-symbols text-xl">close</span>
+          </button>
         </div>
-        <p v-if="testResult" class="text-xs mt-3" :class="testResult.ok ? 'text-success' : 'text-error'">{{ testResult.text }}</p>
-        <div class="flex mt-4 gap-2">
-          <ui-btn small color="primary" :loading="testing" :disabled="!settingsForm.prowlarrUrl || !settingsForm.prowlarrApiKey" @click="testSettings">Test</ui-btn>
+
+        <div class="space-y-3.5">
+          <div>
+            <label class="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">Audible catalog store</label>
+            <select v-model="settingsForm.audibleRegion" class="lib-input">
+              <option v-for="region in audibleRegions" :key="region" :value="region">Audible {{ region.toUpperCase() }}</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">Prowlarr address (fallback)</label>
+            <input v-model="settingsForm.prowlarrUrl" type="url" class="lib-input" placeholder="http://100.x.y.z:9696" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">Prowlarr API key</label>
+            <input v-model="settingsForm.prowlarrApiKey" type="password" class="lib-input" placeholder="From Prowlarr → Settings → General" />
+          </div>
+        </div>
+
+        <p v-if="testResult" class="text-xs mt-3 px-3 py-2 rounded-xl" :class="testResult.ok ? 'bg-success/15 text-success' : 'bg-error/15 text-error'">{{ testResult.text }}</p>
+
+        <div class="flex items-center gap-2 mt-5">
+          <button type="button" class="lib-btn small pill" :disabled="testing || !settingsForm.prowlarrUrl || !settingsForm.prowlarrApiKey" @click="testSettings">
+            <span v-if="testing" class="lib-spinner small" aria-hidden="true" />Test
+          </button>
           <div class="flex-grow" />
-          <ui-btn small color="bg" @click="showSettings = false">Cancel</ui-btn>
-          <ui-btn small color="success" @click="saveSettings">Save</ui-btn>
+          <button type="button" class="lib-btn small pill" @click="showSettings = false">Cancel</button>
+          <button type="button" class="lib-btn small primary pill" @click="saveSettings">Save</button>
         </div>
       </div>
     </div>
@@ -139,7 +279,7 @@
 
 <script>
 import { Dialog } from '@capacitor/dialog'
-import { AUDIBLE_REGIONS, getConfig, saveConfig, isProwlarrConfigured, testProwlarr, findAudibleSeriesAsin, getAudibleSeriesBooks, buildSeriesStatus, searchProwlarr, grabRelease, requestViaLibrarian } from '@/utils/seriesRequests'
+import { AUDIBLE_REGIONS, getConfig, saveConfig, isProwlarrConfigured, testProwlarr, findAudibleSeriesAsin, getAudibleSeriesBooks, buildSeriesStatus, searchProwlarr, grabRelease, requestViaLibrarian, normalizeTitle } from '@/utils/seriesRequests'
 
 export default {
   async asyncData({ params, app, store, redirect, route }) {
@@ -168,8 +308,11 @@ export default {
       ownedBooks: [],
       books: [],
       counts: { total: 0, owned: 0, missing: 0, requested: 0, upcoming: 0 },
+      filter: 'all',
       requestingAll: false,
+      batchProgress: { done: 0, total: 0 },
       requestingAsin: null,
+      followBusy: false,
       picker: { book: null, loading: false, error: '', releases: [], showAll: false },
       showSettings: false,
       settingsForm: {},
@@ -187,6 +330,40 @@ export default {
     audibleRegions() {
       return Object.keys(AUDIBLE_REGIONS)
     },
+    completionPct() {
+      if (!this.counts.total) return 0
+      return Math.min(100, Math.round((this.counts.owned / this.counts.total) * 100))
+    },
+    ownedPct() {
+      if (!this.counts.total) return 0
+      return Math.min(100, (this.counts.owned / this.counts.total) * 100)
+    },
+    requestedPct() {
+      if (!this.counts.total) return 0
+      return Math.min(100 - this.ownedPct, (this.counts.requested / this.counts.total) * 100)
+    },
+    batchProgressText() {
+      if (!this.batchProgress.total) return 'Requesting…'
+      return `Requesting ${this.batchProgress.done} of ${this.batchProgress.total}…`
+    },
+    seriesFollow() {
+      const follows = this.$store.state.librarian.follows || []
+      const target = normalizeTitle(this.series.name)
+      return follows.find((f) => f.scope === 'series' && normalizeTitle(f.series) === target) || null
+    },
+    filterTabs() {
+      return [
+        { id: 'all', label: 'All', count: this.books.length },
+        { id: 'missing', label: 'Missing', count: this.counts.missing },
+        { id: 'requested', label: 'Requested', count: this.counts.requested },
+        { id: 'owned', label: 'In library', count: this.counts.owned },
+        { id: 'upcoming', label: 'Upcoming', count: this.counts.upcoming }
+      ].filter((f) => f.id === 'all' || f.count > 0)
+    },
+    filteredBooks() {
+      if (this.filter === 'all') return this.books
+      return this.books.filter((b) => b.status === this.filter)
+    },
     visibleReleases() {
       if (this.picker.showAll) return this.picker.releases
       const matching = this.picker.releases.filter((r) => r.score >= 0)
@@ -197,22 +374,25 @@ export default {
     }
   },
   methods: {
+    statusIcon(status) {
+      return { owned: 'check_circle', requested: 'downloading', upcoming: 'event', missing: 'radio_button_unchecked' }[status] || 'help'
+    },
     statusText(book) {
       if (book.status === 'owned') return book.libraryItemId || book.requestedInfo?.source !== 'Librarian' ? 'In your library' : 'Added by Librarian'
-      if (book.status === 'upcoming') return `Coming ${new Date(book.releaseDate).toLocaleDateString()}`
+      if (book.status === 'upcoming') return `Releases ${new Date(book.releaseDate).toLocaleDateString()}`
       if (book.status === 'requested' && book.requestedInfo?.source === 'Librarian') {
         const { state, progress } = book.requestedInfo
-        if (state === 'downloading') return `Downloading${progress != null ? ' ' + Math.round(progress) + '%' : ''} (Librarian)`
-        return { not_found: 'Requested in Librarian, still looking', processing: 'Finishing the download (Librarian)', adding: 'Being added to your library (Librarian)' }[state] || 'Requested in Librarian, searching'
+        if (state === 'downloading') return `Downloading${progress != null ? ' · ' + Math.round(progress) + '%' : ''}`
+        return { not_found: 'Still looking (Librarian)', processing: 'Finishing download', adding: 'Adding to library' }[state] || 'Searching (Librarian)'
       }
       if (book.status === 'requested') {
         const date = book.requestedInfo?.date ? new Date(book.requestedInfo.date).toLocaleDateString() : ''
-        return `Requested${date ? ' ' + date : ''} (${book.requestedInfo?.source})`
+        return `Requested${date ? ' · ' + date : ''} (${book.requestedInfo?.source})`
       }
       return 'Missing · not requested'
     },
     statusColor(status) {
-      return { owned: 'text-success', requested: 'text-info', upcoming: 'text-fg-muted', missing: 'text-error' }[status]
+      return { owned: 'text-success', requested: 'lib-text-get', upcoming: 'text-fg-muted', missing: 'text-error' }[status]
     },
     async fetchOwnedBooks() {
       const owned = []
@@ -241,15 +421,16 @@ export default {
       this.loading = true
       this.errorText = ''
       this.historyError = null
+      this.filter = 'all'
       try {
-        this.loadingText = 'Loading your books...'
+        this.loadingText = 'Loading your books…'
         this.ownedBooks = await this.fetchOwnedBooks()
         this.authorName = this.ownedBooks.find((b) => b.authorName)?.authorName || ''
 
-        this.loadingText = 'Finding the series on Audible...'
+        this.loadingText = 'Checking Audible series catalog…'
         const seriesAsin = await findAudibleSeriesAsin(this.config.audibleRegion, this.series.name, this.ownedBooks)
         if (!seriesAsin) {
-          this.errorText = `Couldn't find "${this.series.name}" on Audible ${this.config.audibleRegion.toUpperCase()}. Try another Audible store in settings, or match the books in Audiobookshelf so they have an ASIN.`
+          this.errorText = `Couldn’t find “${this.series.name}” on Audible ${this.config.audibleRegion.toUpperCase()}. Try another Audible store in settings, or match the books in Audiobookshelf so they have an ASIN.`
           return
         }
         const seriesBooks = await getAudibleSeriesBooks(this.config.audibleRegion, seriesAsin)
@@ -258,19 +439,18 @@ export default {
           return
         }
 
-        this.loadingText = 'Checking Librarian...'
+        this.loadingText = 'Checking Librarian…'
         this.librarianOnline = this.$librarian.signedIn && (await this.$librarian.reachable())
         let librarianRequests = null
         if (this.librarianOnline) {
-          // My requests, to show which of these are already on the way
-          librarianRequests = await Promise.all([this.$librarian.refreshOpen(), this.$librarian.loadDone()])
-            .then(([open, done]) => [...open, ...done])
-            .catch((error) => {
-              console.error('[SeriesMissing] Failed to read Librarian requests', error)
-              return null
-            })
+          const [open, done] = await Promise.all([
+            this.$librarian.refreshOpen().catch(() => null),
+            this.$librarian.loadDone().catch(() => null),
+            this.$librarian.loadFollows().catch(() => null)
+          ])
+          if (open || done) librarianRequests = [...(open || []), ...(done || [])]
         }
-        if (this.prowlarrConfigured) this.loadingText = 'Checking Prowlarr...'
+        if (this.prowlarrConfigured) this.loadingText = 'Checking Prowlarr…'
         const result = await buildSeriesStatus(this.config, seriesBooks, this.ownedBooks, this.authorName, { librarianRequests })
         this.books = result.books
         this.counts = result.counts
@@ -282,6 +462,36 @@ export default {
         this.loading = false
       }
     },
+    async toggleSeriesFollow() {
+      await this.$hapticsImpact()
+      const current = this.seriesFollow
+      if (!current) {
+        const { value } = await Dialog.confirm({
+          title: `Follow ${this.series.name}?`,
+          message: 'Every released book in the series that isn’t in your library will be requested now, and new ones when they come out.',
+          okButtonTitle: 'Follow',
+          cancelButtonTitle: 'Cancel'
+        })
+        if (!value) return
+      }
+      this.followBusy = true
+      try {
+        if (current) {
+          await this.$librarian.unfollow(current.id)
+          this.$toast.info(`Stopped following ${this.series.name}`)
+        } else {
+          const body = this.ownedBooks[0]?.id
+            ? { library_item_id: this.ownedBooks[0].id, scope: 'series' }
+            : { scope: 'series', series: this.series.name, author: this.authorName }
+          await this.$librarian.follow(body)
+          this.$toast.success(`Following ${this.series.name}. Missing books appear in Librarian → Requests shortly.`)
+        }
+      } catch (error) {
+        this.$toast.error(error.offline ? 'Couldn’t reach your server.' : error.message)
+      } finally {
+        this.followBusy = false
+      }
+    },
     openBook(book) {
       if (book.libraryItemId) this.$router.push(`/item/${book.libraryItemId}`)
       else if (book.librarianRequestId) this.$router.push('/librarian/requests')
@@ -291,6 +501,7 @@ export default {
       this.openReleasePicker(book)
     },
     async requestLibrarian(book, quiet = false) {
+      if (!quiet) await this.$hapticsImpact()
       this.requestingAsin = book.asin
       try {
         const res = await requestViaLibrarian(this.$librarian, book, this.authorName)
@@ -374,9 +585,11 @@ export default {
       if (!value) return
 
       this.requestingAll = true
+      this.batchProgress = { done: 0, total: missing.length }
       const failed = []
       let requested = 0
       for (const book of missing) {
+        this.batchProgress.done++
         if (this.librarianOnline) {
           try {
             await this.requestLibrarian(book, true)
@@ -408,7 +621,7 @@ export default {
       if (failed.length) {
         await Dialog.alert({
           title: `${failed.length} not requested`,
-          message: `${failed.join('\n')}\n\nTap Request on a book to try again.`
+          message: `${failed.join('\n')}\n\nTap Get on a book to try again.`
         })
       }
     },
@@ -428,7 +641,7 @@ export default {
           this.testResult = { ok: true, text: `Connected to Prowlarr ${version}. Requests go to: ${downloadClients.join(', ')}` }
         }
       } catch (error) {
-        this.testResult = { ok: false, text: `Couldn't connect: ${error.message || error}` }
+        this.testResult = { ok: false, text: `Couldn’t connect: ${error.message || error}` }
       } finally {
         this.testing = false
       }

@@ -1,7 +1,13 @@
 <template>
-  <nuxt-link v-if="active" to="/librarian/requests" class="relative mx-1.5 flex items-center h-10" :aria-label="`Librarian: ${active} audiobook${active === 1 ? '' : 's'} on the way`">
-    <span class="material-symbols text-2xl leading-none lib-text-get">local_library</span>
-    <span class="absolute top-0.5 -right-1.5 min-w-4 h-4 px-1 rounded-full text-xxs leading-4 text-center font-semibold lib-badge">{{ active }}</span>
+  <nuxt-link
+    v-if="active"
+    to="/librarian/requests"
+    class="relative mx-1 h-8 px-2 rounded-full flex items-center gap-1 border transition-transform active:scale-95"
+    style="border-color: var(--lib-get-border); background: var(--lib-get-soft); color: var(--lib-get)"
+    :aria-label="`Librarian: ${active} audiobook${active === 1 ? '' : 's'} on the way`"
+  >
+    <span class="material-symbols text-lg leading-none">local_library</span>
+    <span class="text-xs font-semibold leading-none">{{ active }}</span>
   </nuxt-link>
 </template>
 

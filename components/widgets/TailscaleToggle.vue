@@ -1,11 +1,21 @@
 <template>
-  <button v-if="installed" type="button" class="relative mx-1 h-10 w-9 flex items-center justify-center" :aria-label="connected ? 'Tailscale is on. Tap to turn it off.' : 'Tailscale is off. Tap to turn it on.'" :disabled="busy" @click="toggle">
-    <span class="material-symbols text-2xl leading-none" :class="[connected ? 'fill' : '', busy ? 'animate-pulse' : '']" :style="{ color: connected ? '#4CAF50' : null, opacity: connected || busy ? 1 : 0.55 }">{{ connected ? 'vpn_lock' : 'vpn_key_off' }}</span>
+  <button
+    v-if="installed"
+    type="button"
+    class="relative mx-1 h-8 px-2 rounded-full flex items-center gap-1.5 border transition-all active:scale-95"
+    :class="pillClass"
+    :aria-label="connected ? 'Tailscale is on. Tap to turn it off.' : 'Tailscale is off. Tap to turn it on.'"
+    :disabled="busy"
+    @click="toggle"
+  >
+    <span v-if="busy" class="lib-spinner small" aria-hidden="true" />
+    <span v-else class="abs-live-dot flex-none" :style="{ backgroundColor: connected ? '#4CAF50' : 'rgb(var(--color-fg-muted))' }" :class="{ 'opacity-40': !connected }" />
+    <span class="material-symbols text-lg leading-none" :class="{ fill: connected }">{{ connected ? 'vpn_lock' : 'vpn_key_off' }}</span>
   </button>
 </template>
 
 <script>
-/** App-bar button that turns Tailscale on or off, so the Pi can be reached only while it's needed */
+/** App-bar pill that turns Tailscale on or off, so the server can be reached only while it's needed */
 export default {
   data() {
     return { timer: null, toggling: false }
@@ -25,6 +35,11 @@ export default {
     },
     busy() {
       return this.$store.state.tailscale.busy
+    },
+    pillClass() {
+      if (this.busy) return 'border-warning/50 bg-warning/15 text-warning'
+      if (this.connected) return 'border-success/50 bg-success/15 text-success'
+      return 'border-border/70 bg-bg/40 text-fg-muted opacity-80'
     }
   },
   methods: {

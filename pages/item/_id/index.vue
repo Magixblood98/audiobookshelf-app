@@ -86,6 +86,22 @@
           <p v-else class="text-center text-lg">{{ $strings.MessageDownloading }} ({{ Math.round(downloadItem.itemProgress * 100) }}%)</p>
         </div>
 
+        <!-- Custom ABS Series quick pills (Up Next, saved speed, series completion) -->
+        <div v-if="!isPodcast && ratingId" class="flex flex-wrap items-center gap-2 mt-3 mb-1">
+          <button type="button" class="abs-pill" :class="queuedPosition ? 'on' : ''" @click="toggleUpNext">
+            <span class="material-symbols text-base leading-none">{{ queuedPosition ? 'playlist_add_check' : 'queue_music' }}</span>
+            <span>{{ queuedPosition ? `Up Next #${queuedPosition}` : 'Add to Up Next' }}</span>
+          </button>
+          <span v-if="savedSpeed" class="abs-pill get">
+            <span class="material-symbols text-base leading-none">speed</span>
+            <span>{{ savedSpeed }}x saved</span>
+          </span>
+          <nuxt-link v-if="firstSeriesId && user" :to="`/series-missing/${firstSeriesId}`" class="abs-pill">
+            <span class="material-symbols text-base leading-none lib-text-want">library_add</span>
+            <span>Complete series</span>
+          </nuxt-link>
+        </div>
+
         <librarian-follow-buttons v-if="!isPodcast && serverLibraryItemId" :library-item-id="serverLibraryItemId" class="mb-2" />
 
         <!-- metadata -->
@@ -251,6 +267,18 @@ export default {
       // Rate the server book, so the rating follows it whether you open the download or the stream
       if (this.isLocal) return this.libraryItem.libraryItemId || this.libraryItem.id
       return this.libraryItem.id
+    },
+    queuedPosition() {
+      if (!this.ratingId) return 0
+      const i = (this.$store.state.listening?.queue || []).findIndex((e) => e.id === this.ratingId)
+      return i < 0 ? 0 : i + 1
+    },
+    savedSpeed() {
+      if (!this.ratingId || !this.$store.state.listening?.settings?.perBookSpeed) return null
+      return this.$store.state.listening.speeds[this.ratingId] || null
+    },
+    firstSeriesId() {
+      return this.seriesList?.[0]?.id || null
     },
     localLibraryItem() {
       if (this.isLocal) return this.libraryItem
@@ -510,6 +538,17 @@ export default {
       if (!avg) return
       this.coverRgb = avg.rgba
       this.coverBgIsLight = avg.isLight
+    },
+    async toggleUpNext() {
+      await this.$hapticsImpact()
+      if (this.queuedPosition) {
+        await this.$listening.removeFromQueue(this.ratingId)
+        this.$toast.info('Removed from Up Next')
+      } else {
+        const item = this.isLocal && this.localLibraryItem ? this.localLibraryItem : this.libraryItem
+        const entry = await this.$listening.enqueue(item)
+        this.$toast.success(`Added ${entry.title} to Up Next`)
+      }
     },
     moreButtonPress() {
       this.showMoreMenu = true

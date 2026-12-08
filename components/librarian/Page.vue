@@ -1,41 +1,70 @@
 <template>
-  <div class="w-full h-full flex flex-col">
-    <div class="flex-none bg-bg border-b border-border">
-      <div class="flex items-center px-4 pt-3 pb-1 min-h-12">
-        <h1 class="lib-serif text-xl font-semibold truncate flex-grow">{{ title }}</h1>
+  <div class="w-full h-full flex flex-col bg-bg">
+    <div class="flex-none bg-bg border-b border-border/70">
+      <div class="flex items-center gap-2 px-4 pt-3 pb-1.5 min-h-12">
+        <div class="flex items-center gap-2 flex-grow min-w-0">
+          <h1 class="lib-serif text-xl font-semibold truncate">{{ title }}</h1>
+          <span
+            v-if="online === true && (!health || health.librarian !== false)"
+            class="w-2 h-2 rounded-full flex-none"
+            style="background: #4caf50"
+            title="Server connected"
+            aria-hidden="true"
+          />
+        </div>
         <slot name="actions" />
       </div>
-      <nav class="flex px-1" aria-label="Librarian sections">
-        <nuxt-link v-for="t in tabs" :key="t.id" :to="t.to" replace class="relative flex-1 flex flex-col items-center pt-1 pb-2 text-xs" :class="t.id === tab ? 'text-fg font-semibold' : 'text-fg-muted'" :aria-current="t.id === tab ? 'page' : null">
-          <span class="material-symbols text-xl" :class="t.id === tab ? 'fill lib-text-want' : ''">{{ t.icon }}</span>
-          {{ t.label }}
-          <span v-if="t.id === 'requests' && openCount" class="absolute top-0 left-1/2 ml-2 min-w-4 h-4 px-1 rounded-full text-xxs leading-4 text-center font-semibold lib-badge" :aria-label="`${openCount} open`">{{ openCount }}</span>
-          <span v-if="t.id === tab" class="absolute bottom-0 left-1/4 right-1/4 h-0.5 rounded" style="background: var(--lib-want)" />
+      <nav class="flex px-2 pb-1.5 gap-1" aria-label="Librarian sections">
+        <nuxt-link
+          v-for="t in tabs"
+          :key="t.id"
+          :to="t.to"
+          replace
+          class="relative flex-1 flex flex-col items-center py-1.5 rounded-xl text-xs transition-colors"
+          :class="t.id === tab ? 'text-fg font-semibold' : 'text-fg-muted'"
+          :style="t.id === tab ? { background: 'var(--abs-surface-2)' } : null"
+          :aria-current="t.id === tab ? 'page' : null"
+        >
+          <span class="material-symbols text-xl leading-none" :class="t.id === tab ? 'fill lib-text-want' : ''">{{ t.icon }}</span>
+          <span class="mt-0.5 leading-tight">{{ t.label }}</span>
+          <span
+            v-if="t.id === 'requests' && openCount"
+            class="absolute top-0.5 left-1/2 ml-2 min-w-4 h-4 px-1 rounded-full text-xxs leading-4 text-center font-semibold lib-badge"
+            :aria-label="`${openCount} open`"
+          >
+            {{ openCount }}
+          </span>
         </nuxt-link>
       </nav>
     </div>
 
-    <div ref="scroller" class="flex-grow overflow-y-auto overflow-x-hidden pb-8">
+    <div ref="scroller" class="flex-grow overflow-y-auto overflow-x-hidden pb-10">
       <!-- Can't reach the server. Not blocking: whatever was loaded stays below. -->
-      <div v-if="!signedIn || online === false" class="mx-4 mt-3 p-4 rounded-2xl bg-bg-hover/40 border border-border" role="status">
+      <div v-if="!signedIn || online === false" class="mx-4 mt-3 p-4 abs-card" role="status">
         <div class="flex items-start gap-3">
-          <span class="material-symbols text-2xl lib-text-want">cloud_off</span>
+          <div class="w-10 h-10 rounded-full flex-none flex items-center justify-center" style="background: var(--lib-want-soft)">
+            <span class="material-symbols text-2xl lib-text-want">cloud_off</span>
+          </div>
           <div class="flex-grow min-w-0">
             <p class="font-semibold">{{ signedIn ? 'Can’t reach your server' : 'Not connected to your server' }}</p>
             <p class="text-sm text-fg-muted mt-0.5">{{ offlineText }}</p>
             <div class="flex flex-wrap gap-2 mt-3">
               <button v-if="tailscaleOff" type="button" class="lib-btn small primary" :disabled="reconnecting" @click="reconnect(true)">
-                <span class="material-symbols">vpn_lock</span>{{ reconnecting ? 'Connecting…' : 'Turn on Tailscale' }}
+                <span v-if="reconnecting" class="lib-spinner small" aria-hidden="true" />
+                <span v-else class="material-symbols">vpn_lock</span>
+                {{ reconnecting ? 'Connecting…' : 'Turn on Tailscale' }}
               </button>
-              <button type="button" class="lib-btn small" :disabled="reconnecting" @click="reconnect(false)">{{ reconnecting && !tailscaleOff ? 'Trying…' : 'Try again' }}</button>
+              <button type="button" class="lib-btn small" :disabled="reconnecting" @click="reconnect(false)">
+                {{ reconnecting && !tailscaleOff ? 'Trying…' : 'Try again' }}
+              </button>
             </div>
           </div>
         </div>
       </div>
 
       <!-- Finding books is paused on the server (e.g. its VPN is down). Listening is fine. -->
-      <div v-else-if="health && health.librarian === false" class="mx-4 mt-3 px-3 py-2.5 rounded-xl bg-bg-hover/40 border-l-4 lib-border-want text-sm flex gap-2" role="status">
-        <span class="material-symbols text-lg lib-text-want">info</span>
+      <div v-else-if="health && health.librarian === false" class="mx-4 mt-3 px-3.5 py-3 abs-card border-l-4 lib-border-want text-sm flex items-start gap-2.5" role="status">
+        <span class="material-symbols text-lg lib-text-want flex-none mt-0.5">pause_circle</span>
         <span>Finding new audiobooks is paused on your server for now. Listening isn’t affected, and your requests carry on when it’s back.</span>
       </div>
 
@@ -67,7 +96,7 @@ export default {
         { id: 'find', label: 'Find', icon: 'search', to: '/librarian' },
         { id: 'requests', label: 'Requests', icon: 'download', to: '/librarian/requests' },
         { id: 'following', label: 'Following', icon: 'bookmarks', to: '/librarian/following' },
-        { id: 'notifications', label: 'Notifications', icon: 'notifications', to: '/librarian/notifications' }
+        { id: 'notifications', label: 'Alerts', icon: 'notifications', to: '/librarian/notifications' }
       ]
     }
   },

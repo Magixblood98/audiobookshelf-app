@@ -1,27 +1,41 @@
 <template>
-  <div class="flex gap-3 px-4 py-3 border-b border-border" :class="{ 'opacity-50': greyed }">
-    <div :class="opensBook ? 'cursor-pointer' : ''" @click="opensBook && open()">
-      <librarian-cover :cover="book.cover" :title="book.title" />
-    </div>
-    <div class="flex-grow min-w-0">
-      <div :class="opensBook ? 'cursor-pointer' : ''" @click="opensBook && open()">
-        <p class="lib-serif font-semibold leading-snug lib-clamp2">{{ book.title || 'Untitled' }}</p>
-        <p v-if="line" class="text-sm text-fg-muted truncate mt-0.5">{{ line }}</p>
+  <div class="abs-card p-3.5" :class="{ 'opacity-55': greyed }">
+    <div class="flex gap-3">
+      <div class="flex-none" :class="opensBook ? 'cursor-pointer' : ''" @click="opensBook && open()">
+        <librarian-cover :cover="book.cover" :title="book.title" />
       </div>
+      <div class="flex-grow min-w-0">
+        <div :class="opensBook ? 'cursor-pointer' : ''" @click="opensBook && open()">
+          <p class="lib-serif font-semibold leading-snug lib-clamp2 text-[15px]">{{ book.title || 'Untitled' }}</p>
+          <p v-if="line" class="text-xs text-fg-muted truncate mt-0.5">{{ line }}</p>
+        </div>
 
-      <p class="text-sm mt-1.5 flex items-center gap-1.5" :class="statusClass">
-        <span v-if="spinning" class="lib-spinner small" aria-hidden="true" />
-        <span v-else class="material-symbols text-base leading-none">{{ icon }}</span>
-        <span>{{ statusText }}</span>
-      </p>
-      <div v-if="request.state === 'downloading'" class="lib-bar" role="progressbar" :aria-valuenow="progress" aria-valuemin="0" aria-valuemax="100"><i :style="{ width: Math.max(2, progress) + '%' }" /></div>
-      <p v-if="request.last_error && isOpen" class="text-xs text-fg-muted mt-1 break-words">Last problem: {{ request.last_error }}. Your server tries another download on its own.</p>
-      <p v-if="meta" class="text-xs text-fg-muted mt-1">{{ meta }}</p>
+        <p class="text-xs font-medium mt-2 flex items-center gap-1.5" :class="statusClass">
+          <span v-if="spinning" class="lib-spinner small" aria-hidden="true" />
+          <span v-else class="material-symbols text-base leading-none" :class="{ fill: request.state === 'ready' }">{{ icon }}</span>
+          <span class="leading-snug">{{ statusText }}</span>
+        </p>
 
-      <div v-if="isOpen || opensBook" class="flex flex-wrap gap-2 mt-2">
-        <button v-if="opensBook" type="button" class="lib-btn small primary" @click="open"><span class="material-symbols">headphones</span>Listen</button>
-        <button v-if="canRetry" type="button" class="lib-btn small" :disabled="busy" @click="$emit('retry')"><span class="material-symbols">refresh</span>Retry</button>
-        <button v-if="isOpen" type="button" class="lib-btn small danger" :disabled="busy" @click="$emit('cancel')">Cancel request</button>
+        <div v-if="request.state === 'downloading'" class="lib-bar" role="progressbar" :aria-valuenow="progress" aria-valuemin="0" aria-valuemax="100">
+          <i :style="{ width: Math.max(3, progress) + '%' }" />
+        </div>
+        <div v-else-if="spinning" class="lib-bar indeterminate" aria-hidden="true"><i /></div>
+
+        <p v-if="request.last_error && isOpen" class="text-xs text-fg-muted mt-1.5 break-words">
+          Last problem: {{ request.last_error }}. Server will try another download automatically.
+        </p>
+        <p v-if="meta" class="text-xxs text-fg-muted mt-1.5">{{ meta }}</p>
+
+        <div v-if="isOpen || opensBook" class="flex flex-wrap gap-2 mt-2.5">
+          <button v-if="opensBook" type="button" class="lib-btn small primary pill" @click="open">
+            <span class="material-symbols">headphones</span>Listen
+          </button>
+          <button v-if="canRetry" type="button" class="lib-btn small pill" :disabled="busy" @click="$emit('retry')">
+            <span v-if="busy" class="lib-spinner small" aria-hidden="true" />
+            <span v-else class="material-symbols">refresh</span>Retry
+          </button>
+          <button v-if="isOpen" type="button" class="lib-btn small danger pill" :disabled="busy" @click="$emit('cancel')">Cancel</button>
+        </div>
       </div>
     </div>
   </div>
@@ -70,8 +84,8 @@ export default {
     },
     statusText() {
       const r = this.request
-      if (r.state === 'downloading') return `Downloading ${this.progress}%`
-      if (r.state === 'not_found') return `Still looking${r.searched_at ? ` (last checked ${ago(r.searched_at)})` : ''}. Your server looks again every few hours.`
+      if (r.state === 'downloading') return `Downloading · ${this.progress}%`
+      if (r.state === 'not_found') return `Still looking${r.searched_at ? ` · checked ${ago(r.searched_at)}` : ''}`
       if (r.state === 'ready') return `Ready to listen${r.closed ? ' · ' + ago(r.closed) : ''}`
       if (r.state === 'cancelled' || r.state === 'missing') return `${STATE_TEXT[r.state]}${r.closed ? ' · ' + ago(r.closed) : ''}`
       return STATE_TEXT[r.state] || r.state
@@ -91,7 +105,7 @@ export default {
         parts.push(f ? `From following ${f.scope === 'series' ? f.series : f.author}` : 'From a follow')
       }
       if (this.showUser && r.user?.username) parts.push(`For ${r.user.username}`)
-      if (this.isOpen && r.created) parts.push(`Asked ${ago(r.created)}`)
+      if (this.isOpen && r.created) parts.push(`Requested ${ago(r.created)}`)
       return parts.join(' · ')
     }
   },

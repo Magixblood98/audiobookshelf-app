@@ -71,6 +71,11 @@
 
           <span class="material-symbols text-3xl text-fg-muted cursor-pointer" aria-label="Listening log" @click.stop="openListeningLog">history</span>
 
+          <span class="relative cursor-pointer inline-flex items-center" aria-label="Up next queue" @click.stop="openUpNext">
+            <span class="material-symbols text-3xl" :class="upNextCount ? 'lib-text-want' : 'text-fg-muted'">queue_music</span>
+            <span v-if="upNextCount" class="absolute -top-1 -right-2 min-w-4 h-4 px-1 rounded-full text-xxs leading-4 text-center font-semibold abs-badge-want">{{ upNextCount }}</span>
+          </span>
+
           <span class="font-mono text-fg-muted cursor-pointer" style="font-size: 1.35rem" @click="$emit('selectPlaybackSpeed')">{{ currentPlaybackRate }}x</span>
           <svg v-if="!sleepTimerRunning" xmlns="http://www.w3.org/2000/svg" class="h-7 w-7 text-fg-muted cursor-pointer" fill="none" viewBox="0 0 24 24" stroke="currentColor" @click.stop="$emit('showSleepTimer')">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" />
@@ -207,6 +212,9 @@ export default {
   computed: {
     theme() {
       return document.documentElement.dataset.theme || 'dark'
+    },
+    upNextCount() {
+      return (this.$store.state.listening?.queue || []).length
     },
     menuItems() {
       const items = []
@@ -477,6 +485,10 @@ export default {
     openListeningLog() {
       this.collapseFullscreen()
       if (this.$route.path !== '/listening-log') this.$router.push('/listening-log')
+    },
+    openUpNext() {
+      this.collapseFullscreen()
+      if (this.$route.path !== '/up-next') this.$router.push('/up-next')
     },
     collapseFullscreen() {
       this.showFullscreen = false

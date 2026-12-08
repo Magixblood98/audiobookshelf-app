@@ -1,11 +1,13 @@
 # Audiobookshelf Mobile App
 
-> **This fork (ABS Series)** adds two things on top of the official app. Debug builds install next to the official app as "ABS Series".
+> **This fork (ABS Series)** adds a suite of custom features on top of the official app. Debug builds install next to the official app as "ABS Series".
 >
-> - **Complete series**: on any series, the new button in the top bar lists every book in the series (from Audible's catalog), shows how many you're missing and whether each is requested, and requests the rest.
-> - **Librarian**: the whole Pocket Librarian interface (Library, Wanted, Discover, Activity, Settings) inside the app, under Librarian in the side menu. Pocket Librarian's server still does the background work (scheduled searches, Real-Debrid, renaming, Audiobookshelf scans); the app talks to its API at `http://127.0.0.1:5300` and can start it in Termux.
+> - **Librarian**: find audiobooks, request them, follow series/authors, and manage ntfy notifications via `<server>/librarian/v1` using your existing Audiobookshelf sign-in, with `absseries://item/<id>` notification deep links.
+> - **Series completion**: compare any series against Audible's catalog, track completion %, follow the series, and request missing books via Librarian (or Prowlarr fallback).
+> - **Listening extras**: Up Next drag-to-reorder queue, automatic series continuation, per-book playback speed, personal star ratings, auto-cleanup of finished downloads, and custom start page.
+> - **Listening log & Tailscale sync**: one-tap Tailscale appbar toggle, automatic pre-disconnect/post-connect progress sync, 7-day listening activity log with regression recovery, and server-address migration (`Move to this server`).
 >
-> Code: `pages/librarian/`, `components/librarian/`, `plugins/librarian.js`, `pages/series-missing/`, `utils/seriesRequests.js`, and the `TermuxRunner` Capacitor plugin.
+> Code: `pages/librarian/`, `components/librarian/`, `pages/series-missing/`, `pages/up-next.vue`, `pages/listening-log.vue`, `pages/move-server.vue`, `plugins/librarian.js`, `plugins/listening.js`, `plugins/progressSync.js`, `plugins/tailscale.js`, `plugins/serverMove.js`, and Capacitor plugins `TailscaleControl`, `AppLinks`, and `AbsDatabase` relinking.
 
 Audiobookshelf is a self-hosted audiobook and podcast server.
 

@@ -12,10 +12,17 @@
             <span class="material-symbols fill text-lg">{{ item.icon }}</span>
             <p class="pl-4">{{ item.text }}</p>
           </button>
-          <nuxt-link v-else :to="item.to" :key="item.text" :tabindex="show ? 0 : -1" class="w-full hover:bg-bg/60 flex items-center py-3 px-6 text-fg" :class="currentRoutePath.startsWith(item.to) ? 'bg-bg-hover/50' : 'text-fg-muted'">
-            <span class="material-symbols fill text-lg">{{ item.icon }}</span>
+          <nuxt-link
+            v-else
+            :to="item.to"
+            :key="item.text"
+            :tabindex="show ? 0 : -1"
+            class="w-full hover:bg-bg/60 flex items-center py-3 px-6 text-fg border-l-2 transition-colors"
+            :class="currentRoutePath.startsWith(item.to) ? 'bg-bg-hover/50 font-medium lib-border-want' : 'border-transparent text-fg-muted'"
+          >
+            <span class="material-symbols fill text-lg" :class="currentRoutePath.startsWith(item.to) ? 'lib-text-want' : ''">{{ item.icon }}</span>
             <p class="pl-4">{{ item.text }}</p>
-            <span v-if="item.badge" class="ml-auto min-w-5 h-5 px-1.5 rounded-full text-xs leading-5 text-center font-semibold lib-badge">{{ item.badge }}</span>
+            <span v-if="item.badge" class="ml-auto min-w-5 h-5 px-1.5 rounded-full text-xs leading-5 text-center font-semibold" :class="item.badgeClass || 'lib-badge'">{{ item.badge }}</span>
           </nuxt-link>
         </template>
       </div>
@@ -90,21 +97,27 @@ export default {
           to: '/bookshelf'
         }
       ]
+      const unsyncedCount = (this.$store.state.listening.log || []).filter((e) => e.method === 'download' && e.sync === false).length
       items.push({
         icon: 'queue_music',
-        text: this.$store.state.listening.queue.length ? `Up next (${this.$store.state.listening.queue.length})` : 'Up next',
-        to: '/up-next'
+        text: 'Up next',
+        to: '/up-next',
+        badge: this.$store.state.listening.queue.length || 0,
+        badgeClass: 'abs-badge-want'
       })
       items.push({
         icon: 'history',
         text: 'Listening log',
-        to: '/listening-log'
+        to: '/listening-log',
+        badge: unsyncedCount || 0,
+        badgeClass: 'abs-badge-warn'
       })
       items.push({
         icon: 'local_library',
         text: 'Librarian',
         to: '/librarian',
-        badge: this.$store.getters['librarian/openCount'] || 0
+        badge: this.$store.getters['librarian/openCount'] || 0,
+        badgeClass: 'lib-badge'
       })
       if (!this.serverConnectionConfig) {
         items = [

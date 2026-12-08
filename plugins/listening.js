@@ -205,6 +205,12 @@ class Listening {
     }
   }
 
+  async markAllSynced() {
+    const log = this.state.log.map((e) => (e.sync === false ? { ...e, sync: true } : e))
+    this.store.commit('listening/setLog', log)
+    await this.write(KEYS.log, log)
+  }
+
   async clearLog() {
     this.store.commit('listening/setLog', [])
     await this.write(KEYS.log, [])
