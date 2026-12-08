@@ -11,6 +11,7 @@ import com.audiobookshelf.app.managers.DownloadItemManager
 import com.audiobookshelf.app.services.DownloadServiceHost
 import com.fasterxml.jackson.core.json.JsonReadFeature
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
@@ -36,6 +37,9 @@ class AbsDownloader : Plugin() {
     }
     override fun onDownloadItemComplete(jsobj:JSObject) {
       notifyListeners("onItemDownloadComplete", jsobj)
+    }
+    override fun onDownloadItemRemoved(downloadItemId: String) {
+      notifyListeners("onDownloadItemRemoved", JSObject().put("downloadItemId", downloadItemId))
     }
     override fun onQueueChanged(hasWork: Boolean) {
       notifyListeners("onQueueChanged", JSObject().put("hasWork", hasWork))
@@ -74,6 +78,56 @@ class AbsDownloader : Plugin() {
       downloadItemManager.downloadItemQueue.forEach { item ->
         notifyListeners("onDownloadItem", JSObject(jacksonMapper.writeValueAsString(item)))
       }
+    }
+  }
+
+  @PluginMethod
+  fun cancelDownloadItem(call: PluginCall) {
+    val downloadItemId = call.getString("downloadItemId") ?: ""
+    if (downloadItemId.isEmpty()) {
+      call.resolve(JSObject().put("cancelled", false))
+      return
+    }
+    AbsLogger.info(tag, "User requested cancel for download $downloadItemId")
+    DownloadServiceHost.cancelItem(mainActivity, downloadItemId) { cancelled ->
+      call.resolve(JSObject().put("cancelled", cancelled))
+    }
+  }
+
+  @PluginMethod
+  fun cancelAllDownloads(call: PluginCall) {
+    AbsLogger.info(tag, "User requested cancel all downloads")
+    DownloadServiceHost.cancelAll(mainActivity) {
+      call.resolve(JSObject().put("cancelled", true))
+    }
+  }
+
+  @PluginMethod
+  fun retryDownloadItem(call: PluginCall) {
+    val downloadItemId = call.getString("downloadItemId") ?: ""
+    if (downloadItemId.isEmpty()) {
+      call.resolve(JSObject().put("error", "Missing download item id"))
+      return
+    }
+    AbsLogger.info(tag, "User requested retry for download $downloadItemId")
+    DownloadServiceHost.retryExisting(mainActivity, downloadItemId, force = true) { result ->
+      when (result) {
+        DownloadServiceHost.ExistingDownloadResult.RETRIED -> call.resolve(JSObject().put("retried", true))
+        DownloadServiceHost.ExistingDownloadResult.NOT_FOUND -> call.resolve(JSObject().put("error", "Download no longer in queue"))
+        DownloadServiceHost.ExistingDownloadResult.SERVICE_START_FAILED -> call.resolve(JSObject().put("error", "Unable to start Android download service"))
+        DownloadServiceHost.ExistingDownloadResult.ACTIVE -> call.resolve(JSObject().put("error", "Download could not be restarted"))
+      }
+    }
+  }
+
+  @PluginMethod
+  fun getDownloadItems(call: PluginCall) {
+    DownloadServiceHost.getQueue(mainActivity) { items ->
+      val array = JSArray()
+      items.forEach { item ->
+        array.put(JSObject(jacksonMapper.writeValueAsString(item)))
+      }
+      call.resolve(JSObject().put("items", array))
     }
   }
 

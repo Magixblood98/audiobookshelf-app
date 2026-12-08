@@ -95,15 +95,16 @@ object DownloadServiceHost {
   fun retryExisting(
           context: Context,
           downloadItemId: String,
+          force: Boolean = false,
           callback: (ExistingDownloadResult) -> Unit
   ) {
     val queue = ensure(context)
     scope.launch {
       restoreJob?.join()
-      val existing = queue.downloadItemQueue.find { it.id == downloadItemId }
+      val existing = queue.downloadItemQueue.find { it.id == downloadItemId || it.libraryItemId == downloadItemId }
       if (existing == null) {
         callback(ExistingDownloadResult.NOT_FOUND)
-      } else if (!queue.retryDownloadItem(downloadItemId)) {
+      } else if (!queue.retryDownloadItem(downloadItemId, force = force)) {
         callback(ExistingDownloadResult.ACTIVE)
       } else if (startService(context)) {
         callback(ExistingDownloadResult.RETRIED)
@@ -113,11 +114,29 @@ object DownloadServiceHost {
     }
   }
 
-  fun cancelAll(context: Context) {
+  fun cancelItem(context: Context, downloadItemId: String, callback: (Boolean) -> Unit = {}) {
+    val queue = ensure(context)
+    scope.launch {
+      restoreJob?.join()
+      callback(queue.cancelDownloadItem(downloadItemId))
+    }
+  }
+
+  fun cancelAll(context: Context, callback: (() -> Unit)? = null) {
     val queue = ensure(context)
     scope.launch {
       restoreJob?.join()
       queue.cancelAll()
+      callback?.invoke()
+    }
+  }
+
+  fun getQueue(context: Context, callback: (List<DownloadItem>) -> Unit) {
+    val queue = ensure(context)
+    scope.launch {
+      restoreJob?.join()
+      val items = synchronized(queue) { queue.downloadItemQueue.toList() }
+      callback(items)
     }
   }
 
@@ -197,6 +216,9 @@ object DownloadServiceHost {
     override fun onDownloadItemComplete(jsobj: JSObject) {
       if (bridgeReady) bridgeEmitter.onDownloadItemComplete(jsobj) else deferredCompletions.add(jsobj)
     }
+    override fun onDownloadItemRemoved(downloadItemId: String) {
+      if (bridgeReady) bridgeEmitter.onDownloadItemRemoved(downloadItemId)
+    }
     override fun onQueueChanged(hasWork: Boolean) {
       bridgeEmitter.onQueueChanged(hasWork)
       service?.onQueueChanged(hasWork)
@@ -207,6 +229,7 @@ object DownloadServiceHost {
     override fun onDownloadItem(downloadItem: DownloadItem) = Unit
     override fun onDownloadItemPartUpdate(downloadItemPart: com.audiobookshelf.app.models.DownloadItemPart) = Unit
     override fun onDownloadItemComplete(jsobj: JSObject) = Unit
+    override fun onDownloadItemRemoved(downloadItemId: String) = Unit
     override fun onQueueChanged(hasWork: Boolean) = Unit
   }
 

@@ -81,9 +81,29 @@
           </div>
         </div>
 
-        <div v-if="downloadItem" class="py-3">
-          <p v-if="downloadItem.itemProgress == 1" class="text-center text-lg">{{ $strings.MessageDownloadCompleteProcessing }}</p>
-          <p v-else class="text-center text-lg">{{ $strings.MessageDownloading }} ({{ Math.round(downloadItem.itemProgress * 100) }}%)</p>
+        <div v-if="downloadItem" class="mt-3 mb-2 p-3.5 abs-card">
+          <div class="flex items-center justify-between gap-2">
+            <p class="text-sm font-semibold flex items-center gap-1.5" :class="downloadHasFailed ? 'text-error' : downloadWaitingSpace ? 'text-warning' : 'lib-text-get'">
+              <span v-if="!downloadHasFailed && !downloadWaitingSpace" class="lib-spinner small" aria-hidden="true" />
+              <span v-else class="material-symbols text-base leading-none">{{ downloadHasFailed ? 'error_outline' : 'sd_storage' }}</span>
+              <span v-if="downloadHasFailed">Download failed</span>
+              <span v-else-if="downloadWaitingSpace">Waiting for free storage</span>
+              <span v-else-if="downloadItem.itemProgress == 1">{{ $strings.MessageDownloadCompleteProcessing }}</span>
+              <span v-else>{{ $strings.MessageDownloading }} ({{ Math.round((downloadItem.itemProgress || 0) * 100) }}%)</span>
+            </p>
+            <nuxt-link to="/downloading" class="text-xs lib-text-want font-medium">Details</nuxt-link>
+          </div>
+          <div class="lib-bar" :class="{ indeterminate: !downloadHasFailed && !downloadWaitingSpace && !(downloadItem.itemProgress > 0) }">
+            <i :style="{ width: Math.round((downloadItem.itemProgress || 0) * 100) + '%', background: downloadHasFailed ? '#ff5252' : downloadWaitingSpace ? '#fb8c00' : 'var(--lib-get)' }" />
+          </div>
+          <div v-if="!isIos" class="flex flex-wrap gap-2 mt-3">
+            <button type="button" class="lib-btn small primary pill" :disabled="downloadActionBusy" @click="retryCurrentDownload">
+              <span class="material-symbols">refresh</span>Retry
+            </button>
+            <button type="button" class="lib-btn small danger pill" :disabled="downloadActionBusy" @click="cancelCurrentDownload">
+              <span class="material-symbols">delete_outline</span>Cancel &amp; remove
+            </button>
+          </div>
         </div>
 
         <!-- Custom ABS Series quick pills (Up Next, saved speed, series completion) -->
@@ -242,7 +262,8 @@ export default {
       descriptionClamped: false,
       showFullDescription: false,
       episodeStartingPlayback: null,
-      startingDownload: false
+      startingDownload: false,
+      downloadActionBusy: false
     }
   },
   mixins: [cellularPermissionHelpers],
@@ -506,6 +527,12 @@ export default {
     downloadItem() {
       return this.$store.getters['globals/getDownloadItem'](this.libraryItemId)
     },
+    downloadHasFailed() {
+      return !!(this.downloadItem?.downloadItemParts || []).some((p) => p.failed)
+    },
+    downloadWaitingSpace() {
+      return !!(this.downloadItem?.downloadItemParts || []).some((p) => p.waitingForSpace)
+    },
     episodes() {
       return this.media.episodes || []
     },
@@ -660,7 +687,11 @@ export default {
       this.download(localFolder)
     },
     async downloadClick() {
-      if (this.downloadItem || this.startingDownload) return
+      if (this.startingDownload) return
+      if (this.downloadItem) {
+        if (!this.isIos) await this.cancelCurrentDownload()
+        return
+      }
 
       const hasPermission = await this.checkCellularPermission('download')
       if (!hasPermission) return
@@ -724,6 +755,41 @@ export default {
       })
       if (value) {
         this.startDownload(localFolder)
+      }
+    },
+    async retryCurrentDownload() {
+      if (!this.downloadItem || this.downloadActionBusy) return
+      await this.$hapticsImpact()
+      this.downloadActionBusy = true
+      try {
+        const res = await AbsDownloader.retryDownloadItem({ downloadItemId: this.downloadItem.id })
+        if (res?.error) this.$toast.error(res.error)
+        else this.$toast.info('Retrying download…')
+      } catch (error) {
+        this.$toast.error(error?.message || 'Could not retry download')
+      } finally {
+        this.downloadActionBusy = false
+      }
+    },
+    async cancelCurrentDownload() {
+      if (!this.downloadItem || this.downloadActionBusy) return
+      const { value } = await Dialog.confirm({
+        title: 'Cancel download?',
+        message: `Remove the download for "${this.title}" and delete any partial files?`,
+        okButtonTitle: 'Cancel & remove',
+        cancelButtonTitle: 'Keep'
+      })
+      if (!value) return
+      await this.$hapticsImpact()
+      this.downloadActionBusy = true
+      try {
+        await AbsDownloader.cancelDownloadItem({ downloadItemId: this.downloadItem.id })
+        this.$store.commit('globals/removeItemDownload', this.downloadItem.id)
+        this.$toast.info(`Removed download for ${this.title}`)
+      } catch (error) {
+        this.$toast.error(error?.message || 'Could not cancel download')
+      } finally {
+        this.downloadActionBusy = false
       }
     },
     async startDownload(localFolder = null) {

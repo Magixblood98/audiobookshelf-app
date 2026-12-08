@@ -1,17 +1,29 @@
 <template>
-  <div v-if="downloadItemPartsRemaining.length" @click="clickedIt">
-    <widgets-circle-progress :value="progress" :count="downloadItemPartsRemaining.length" />
+  <div v-if="downloadItems.length" class="cursor-pointer" @click="clickedIt">
+    <widgets-circle-progress :value="progress" :count="downloadItemPartsRemaining.length || downloadItems.length" />
   </div>
 </template>
 
 <script>
 import { AbsDownloader } from '@/plugins/capacitor'
 
+function computeItemProgress(downloadItem) {
+  const parts = downloadItem.downloadItemParts || []
+  let totalBytes = 0
+  let totalBytesDownloaded = 0
+  parts.forEach((dip) => {
+    totalBytes += dip.completed ? Number(dip.bytesDownloaded || 0) : Number(dip.fileSize || 0)
+    totalBytesDownloaded += Number(dip.bytesDownloaded || 0)
+  })
+  return totalBytes > 0 ? Math.min(1, totalBytesDownloaded / totalBytes) : 0
+}
+
 export default {
   data() {
     return {
       downloadItemListener: null,
       completeListener: null,
+      removedListener: null,
       itemPartUpdateListener: null,
       queueChangedListener: null
     }
@@ -22,7 +34,7 @@ export default {
     },
     downloadItemParts() {
       let parts = []
-      this.downloadItems.forEach((di) => parts.push(...di.downloadItemParts))
+      this.downloadItems.forEach((di) => parts.push(...(di.downloadItemParts || [])))
       return parts
     },
     downloadItemPartsRemaining() {
@@ -32,8 +44,8 @@ export default {
       let totalBytes = 0
       let totalBytesDownloaded = 0
       this.downloadItemParts.forEach((dip) => {
-        totalBytes += dip.fileSize
-        totalBytesDownloaded += dip.bytesDownloaded
+        totalBytes += dip.fileSize || 0
+        totalBytesDownloaded += dip.bytesDownloaded || 0
       })
 
       if (!totalBytes) return 0
@@ -46,6 +58,22 @@ export default {
   methods: {
     clickedIt() {
       this.$router.push('/downloading')
+    },
+    hydrateDownloadItem(downloadItem) {
+      downloadItem.itemProgress = computeItemProgress(downloadItem)
+      downloadItem.episodes = (downloadItem.downloadItemParts || []).filter((dip) => dip.episode).map((dip) => dip.episode)
+      this.$store.commit('globals/addUpdateItemDownload', downloadItem)
+    },
+    async syncFromNative() {
+      if (this.isIos || !AbsDownloader.getDownloadItems) return
+      try {
+        const res = await AbsDownloader.getDownloadItems()
+        const items = res?.items || []
+        this.$store.commit('globals/clearItemDownloads')
+        items.forEach((di) => this.hydrateDownloadItem(di))
+      } catch (error) {
+        console.error('Failed to sync download items from native', error)
+      }
     },
     onItemDownloadComplete(data) {
       console.log('DownloadProgressIndicator onItemDownloadComplete', JSON.stringify(data))
@@ -69,17 +97,21 @@ export default {
     },
     onDownloadItem(downloadItem) {
       console.log('DownloadProgressIndicator onDownloadItem', JSON.stringify(downloadItem))
-
-      downloadItem.itemProgress = 0
-      downloadItem.episodes = downloadItem.downloadItemParts.filter((dip) => dip.episode).map((dip) => dip.episode)
-
-      this.$store.commit('globals/addUpdateItemDownload', downloadItem)
+      this.hydrateDownloadItem(downloadItem)
+    },
+    onDownloadItemRemoved(data) {
+      if (data?.downloadItemId) {
+        this.$store.commit('globals/removeItemDownload', data.downloadItemId)
+      }
     },
     onDownloadItemPartUpdate(itemPart) {
       this.$store.commit('globals/updateDownloadItemPart', itemPart)
     },
     onQueueChanged(data) {
-      if (!data.hasWork) this.$store.commit('globals/clearItemDownloads')
+      if (!data?.hasWork) {
+        // Re-sync with native queue so failed/waiting items remain visible for Retry or Cancel
+        this.syncFromNative()
+      }
     }
   },
   async mounted() {
@@ -87,10 +119,13 @@ export default {
     this.itemPartUpdateListener = await AbsDownloader.addListener('onDownloadItemPartUpdate', (data) => this.onDownloadItemPartUpdate(data))
     this.queueChangedListener = await AbsDownloader.addListener('onQueueChanged', (data) => this.onQueueChanged(data))
     this.completeListener = await AbsDownloader.addListener('onItemDownloadComplete', (data) => this.onItemDownloadComplete(data))
+    this.removedListener = await AbsDownloader.addListener('onDownloadItemRemoved', (data) => this.onDownloadItemRemoved(data))
+    this.syncFromNative()
   },
   beforeDestroy() {
     this.downloadItemListener?.remove()
     this.completeListener?.remove()
+    this.removedListener?.remove()
     this.itemPartUpdateListener?.remove()
     this.queueChangedListener?.remove()
   }

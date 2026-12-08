@@ -17,7 +17,6 @@ import com.getcapacitor.JSObject
 import java.io.File
 import java.io.FileInputStream
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.math.max
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -55,6 +54,7 @@ class DownloadItemManager(
     fun onDownloadItem(downloadItem: DownloadItem)
     fun onDownloadItemPartUpdate(downloadItemPart: DownloadItemPart)
     fun onDownloadItemComplete(jsobj: JSObject)
+    fun onDownloadItemRemoved(downloadItemId: String)
     fun onQueueChanged(hasWork: Boolean)
   }
 
@@ -123,10 +123,17 @@ class DownloadItemManager(
   }
 
   @Synchronized
-  fun retryDownloadItem(downloadItemId: String): Boolean {
-    val item = downloadItemQueue.find { it.id == downloadItemId } ?: return false
-    if (item.downloadItemParts.any { it in currentDownloadItemParts }) return false
+  fun retryDownloadItem(downloadItemId: String, force: Boolean = false): Boolean {
+    val item = downloadItemQueue.find { it.id == downloadItemId || it.libraryItemId == downloadItemId } ?: return false
+    if (!force && item.downloadItemParts.any { it in currentDownloadItemParts }) return false
     if (item.isDownloadFinished) return false
+    if (force) {
+      item.downloadItemParts.forEach { part ->
+        activeCalls.remove(part.id)?.cancel()
+        currentDownloadItemParts.remove(part)
+        reservations.remove(part.destinationPath)
+      }
+    }
     synchronized(IncompleteDownloadCleanup) {
       var resetFailed = false
       item.downloadItemParts.filter { !it.moved }.forEach { part ->
@@ -153,34 +160,73 @@ class DownloadItemManager(
     notifyQueueChanged()
   }
 
+  private fun cleanupItemFiles(item: DownloadItem) {
+    item.downloadItemParts.forEach { part ->
+      activeCalls.remove(part.id)?.cancel()
+      currentDownloadItemParts.remove(part)
+      reservations.remove(part.destinationPath)
+      val staging = File(part.destinationPath)
+      staging.delete()
+      staging.parentFile?.takeIf { it.isDirectory && it.list()?.isEmpty() == true }?.delete()
+      if (part.moved && !part.reusedExistingFile && part.isInternalStorage) {
+        File(part.finalDestinationPath).delete()
+      } else if (part.moved && !part.reusedExistingFile) {
+        part.completedDestinationUri?.let { uri ->
+          try {
+            DocumentFile.fromSingleUri(context, Uri.parse(uri))?.delete()
+          } catch (e: Exception) {
+            AbsLogger.error(
+                    tag,
+                    "Could not delete cancelled SAF file ${part.filename}: ${e.message}"
+            )
+          }
+        }
+      }
+    }
+  }
+
+  @Synchronized
+  fun cancelDownloadItem(downloadItemId: String): Boolean {
+    val item = downloadItemQueue.find { it.id == downloadItemId || it.libraryItemId == downloadItemId }
+    if (item != null) {
+      AbsLogger.info(tag, "Cancelling download item ${item.id} (${item.itemTitle})")
+      cleanupItemFiles(item)
+      IncompleteDownloadCleanup.cancel(context, item.id)
+      DeviceManager.dbManager.removeDownloadItem(item.id)
+      lastPersistTime.remove(item.id)
+      downloadItemQueue.remove(item)
+      clientEventEmitter.onDownloadItemRemoved(item.id)
+      notifyQueueChanged()
+      return true
+    }
+    // Also clean up any orphaned DB entry matching this id
+    DeviceManager.dbManager.removeDownloadItem(downloadItemId)
+    IncompleteDownloadCleanup.cancel(context, downloadItemId)
+    clientEventEmitter.onDownloadItemRemoved(downloadItemId)
+    notifyQueueChanged()
+    return false
+  }
+
   @Synchronized
   fun cancelAll() {
     activeCalls.values.forEach(InternalDownloadManager.DownloadHandle::cancel)
     activeCalls.clear()
+    val removedIds = downloadItemQueue.map { it.id }
     downloadItemQueue.forEach { item ->
-      item.downloadItemParts.forEach { part ->
-        File(part.destinationPath).delete()
-        if (part.moved && !part.reusedExistingFile && part.isInternalStorage) {
-          File(part.finalDestinationPath).delete()
-        } else if (part.moved && !part.reusedExistingFile) {
-          part.completedDestinationUri?.let { uri ->
-            try {
-              DocumentFile.fromSingleUri(context, Uri.parse(uri))?.delete()
-            } catch (e: Exception) {
-              AbsLogger.error(
-                      tag,
-                      "Could not delete cancelled SAF file ${part.filename}: ${e.message}"
-              )
-            }
-          }
-        }
-      }
+      cleanupItemFiles(item)
       IncompleteDownloadCleanup.cancel(context, item.id)
       DeviceManager.dbManager.removeDownloadItem(item.id)
+      lastPersistTime.remove(item.id)
+    }
+    // Also remove any orphaned persisted entries not in memory
+    DeviceManager.dbManager.getDownloadItems().forEach { orphaned ->
+      IncompleteDownloadCleanup.cancel(context, orphaned.id)
+      DeviceManager.dbManager.removeDownloadItem(orphaned.id)
     }
     currentDownloadItemParts.clear()
     reservations.clear()
     downloadItemQueue.clear()
+    removedIds.forEach { clientEventEmitter.onDownloadItemRemoved(it) }
     notifyQueueChanged()
   }
 
@@ -606,7 +652,7 @@ class DownloadItemManager(
     val required = if (part.isInternalStorage) remaining else remaining + expectedSize
     val key = storageKey(staging)
     val fs = statFsFor(staging)
-    val headroom = max(MIN_FREE_SPACE_BYTES, fs.totalBytes / 20L)
+    val headroom = (fs.totalBytes / 20L).coerceIn(MIN_FREE_SPACE_BYTES, MAX_HEADROOM_BYTES)
     val alreadyReserved = reservations.filterKeys { storageKey(File(it)) == key }.values.sum()
     if (fs.availableBytes - alreadyReserved < required + headroom) return false
     reservations[part.destinationPath] = required
@@ -616,7 +662,7 @@ class DownloadItemManager(
   private fun hasAvailableSpace(part: DownloadItemPart): Boolean {
     val staging = File(part.destinationPath)
     val fs = statFsFor(staging)
-    return fs.availableBytes >= max(MIN_FREE_SPACE_BYTES, fs.totalBytes / 20L)
+    return fs.availableBytes >= (fs.totalBytes / 20L).coerceIn(MIN_FREE_SPACE_BYTES, MAX_HEADROOM_BYTES)
   }
 
   private fun statFsFor(staging: File): StatFs {
@@ -789,6 +835,7 @@ class DownloadItemManager(
     const val MAX_AUTH_RETRIES = 2
     const val PERSIST_INTERVAL_MS = 2_000L
     const val MIN_FREE_SPACE_BYTES = 100L * 1024L * 1024L
+    const val MAX_HEADROOM_BYTES = 500L * 1024L * 1024L
     const val UNKNOWN_PART_RESERVATION_BYTES = 100L * 1024L * 1024L
   }
 }
