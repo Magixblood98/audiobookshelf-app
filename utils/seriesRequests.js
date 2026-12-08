@@ -121,14 +121,44 @@ function titleWords(title) {
   return normalizeTitle(title).split(' ').filter(Boolean)
 }
 
-/** True when titles are equal or one is the other plus a subtitle ("Edgedancer" vs "Edgedancer: Stormlight 2.5") */
+/**
+ * True when titles are equal, or one is the other plus a prefix/suffix subtitle
+ * (e.g. "Edgedancer" vs "Edgedancer: Stormlight 2.5", or "Human Insanity" vs "An Outcast in Another World: Human Insanity")
+ */
 export function titlesMatch(a, b) {
   const na = normalizeTitle(a)
   const nb = normalizeTitle(b)
   if (!na || !nb) return false
   if (na === nb) return true
   const [shorter, longer] = na.length < nb.length ? [na, nb] : [nb, na]
-  return shorter.length >= 4 && longer.startsWith(shorter + ' ')
+  if (shorter.length >= 4 && longer.startsWith(shorter + ' ')) return true
+  if (shorter.length >= 5 && longer.endsWith(' ' + shorter)) return true
+  return false
+}
+
+function authorsMatch(a, b) {
+  const na = normalizeTitle(a)
+  const nb = normalizeTitle(b)
+  if (!na || !nb) return true
+  if (na === nb || na.replace(/\s+/g, '') === nb.replace(/\s+/g, '')) return true
+  const surname = authorSurname(b)
+  if (surname && na.split(' ').includes(surname)) return true
+  const compactA = na.replace(/\s+/g, '')
+  const compactB = nb.replace(/\s+/g, '')
+  return compactB.length >= 4 && (compactA.includes(compactB) || compactB.includes(compactA))
+}
+
+/** Extract a sequence number from an owned title like "An Outcast in Another World 3" or "Book 3" */
+function inferredSequence(title, seriesName) {
+  const nt = normalizeTitle(title)
+  const ns = normalizeTitle(seriesName)
+  if (ns && nt.startsWith(ns + ' ')) {
+    const rest = nt.slice(ns.length).trim()
+    const m = /^(?:book\s+|vol(?:ume)?\s+|part\s+)?(\d+(?:\.\d+)?)\b/.exec(rest)
+    if (m) return m[1]
+  }
+  const m = /\b(?:book|vol(?:ume)?|part)\s+(\d+(?:\.\d+)?)\b/i.exec(title || '')
+  return m ? m[1] : ''
 }
 
 function authorSurname(authorName) {
@@ -375,7 +405,7 @@ export async function grabRelease(config, release, book) {
  * Compare a full series against the books in the library.
  * @returns {Promise<{books: object[], counts: {total:number, owned:number, missing:number, requested:number, upcoming:number}, historyError: string|null}>}
  */
-export async function buildSeriesStatus(config, seriesBooks, ownedBooks, authorName, { librarianRequests = null } = {}) {
+export async function buildSeriesStatus(config, seriesBooks, ownedBooks, authorName, { librarianRequests = null, seriesName = '' } = {}) {
   let history = []
   let historyError = null
   if (isProwlarrConfigured(config)) {
@@ -388,29 +418,35 @@ export async function buildSeriesStatus(config, seriesBooks, ownedBooks, authorN
   }
   const localRequests = await getLocalRequests()
 
-  const ownedAsins = new Set(ownedBooks.map((b) => b.asin).filter(Boolean))
-  const ownedSequences = new Set(ownedBooks.map((b) => (b.sequence || '').trim()).filter(Boolean))
+  const enrichedOwned = ownedBooks.map((o) => ({
+    ...o,
+    seq: (o.sequence || '').trim() || inferredSequence(o.title, seriesName) || inferredSequence(o.subtitle, seriesName)
+  }))
 
   const books = seriesBooks.map((book) => {
     const allTitles = [book.title, ...(book.altTitles || [])]
-    const ownedMatch = ownedBooks.find((o) => (o.asin && o.asin === book.asin) || allTitles.some((t) => titlesMatch(o.title, t)))
-    const owned = !!ownedMatch || ownedAsins.has(book.asin) || (!!book.sequence && ownedSequences.has(book.sequence))
+    const bookSeq = (book.sequence || '').trim()
+    const ownedMatch = enrichedOwned.find(
+      (o) =>
+        (o.asin && o.asin === book.asin) ||
+        allTitles.some((t) => titlesMatch(o.title, t) || (o.subtitle && titlesMatch(o.subtitle, t)) || (o.subtitle && normalizeTitle(t).length >= 6 && ` ${normalizeTitle(o.subtitle, true)} `.includes(` ${normalizeTitle(t)} `))) ||
+        (bookSeq && o.seq && o.seq === bookSeq)
+    )
+    const owned = !!ownedMatch
     let status = 'missing'
     let requestedInfo = null
+    const libReq = librarianRequests && findLibrarianRequest(librarianRequests, book, allTitles, seriesName)
     if (owned) {
       status = 'owned'
     } else if (isUpcoming(book)) {
       status = 'upcoming'
-    } else {
-      const req = librarianRequests && findLibrarianRequest(librarianRequests, allTitles)
-      if (req && req.state === 'ready') {
-        // Brought in by Librarian (it may be filed under another series name in the library)
-        status = 'owned'
-        requestedInfo = { source: 'Librarian', state: 'ready', requestId: req.id }
-      } else if (req && LIBRARIAN_OPEN.includes(req.state)) {
-        status = 'requested'
-        requestedInfo = { source: 'Librarian', state: req.state, progress: req.progress, requestId: req.id }
-      }
+    } else if (libReq && libReq.state === 'ready') {
+      // Brought in by Librarian (it may be filed under another series name in the library)
+      status = 'owned'
+      requestedInfo = { source: 'Librarian', state: 'ready', requestId: libReq.id }
+    } else if (libReq && LIBRARIAN_OPEN.includes(libReq.state)) {
+      status = 'requested'
+      requestedInfo = { source: 'Librarian', state: libReq.state, progress: libReq.progress, requestId: libReq.id }
     }
     if (status === 'missing') {
       const grab = history.find((h) => h.titles.some((t) => allTitles.some((title) => releaseMatchesBook(t, { title }, authorName))))
@@ -422,7 +458,6 @@ export async function buildSeriesStatus(config, seriesBooks, ownedBooks, authorN
         requestedInfo = { source: 'This app', date: localRequests[book.asin].date, title: localRequests[book.asin].releaseTitle }
       }
     }
-    const libReq = librarianRequests && findLibrarianRequest(librarianRequests, allTitles)
     return { ...book, status, requestedInfo, libraryItemId: ownedMatch?.id || (libReq?.state === 'ready' && libReq.library_item_id) || null, librarianRequestId: libReq?.id || null }
   })
 
@@ -440,31 +475,85 @@ const LIBRARIAN_OPEN = ['searching', 'not_found', 'downloading', 'processing', '
 const STATE_RANK = { ready: 5, adding: 4, processing: 4, downloading: 3, searching: 2, not_found: 1 }
 
 /** My Librarian request for this book, if any: the one furthest along */
-function findLibrarianRequest(requests, titles) {
-  const matches = requests.filter((r) => r.book && titles.some((t) => titlesMatch(r.book.title, t) || (r.book.subtitle && titlesMatch(`${r.book.title} ${r.book.subtitle}`, t))))
+function findLibrarianRequest(requests, book, titles, seriesName = '') {
+  const bookSeq = (book.sequence || '').trim()
+  const matches = requests.filter((r) => {
+    const rb = r.book
+    if (!rb) return false
+    if (book.asin && rb.asin && rb.asin === book.asin) return true
+    if (titles.some((t) => titlesMatch(rb.title, t) || (rb.subtitle && titlesMatch(rb.subtitle, t)) || (rb.subtitle && titlesMatch(`${rb.title} ${rb.subtitle}`, t)))) return true
+    if (seriesName && bookSeq && rb.series && titlesMatch(rb.series, seriesName) && String(rb.series_num || '').trim() === bookSeq) return true
+    return false
+  })
   return matches.sort((a, b) => (STATE_RANK[b.state] || 0) - (STATE_RANK[a.state] || 0))[0]
 }
 
 /**
- * Request the audiobook from Librarian: search for it by title and author, then "Get" the result that matches.
+ * Request the audiobook from Librarian: look up by ASIN or title/series+author, then "Get" the match.
+ * Falls back to posting Audible metadata directly when search has no match.
  * Returns { state, requestId, libraryItemId }; state 'owned' when it turns out to be in the library already.
  */
-export async function requestViaLibrarian(librarian, book, authorName) {
+export async function requestViaLibrarian(librarian, book, authorName, seriesName = '') {
   const firstAuthor = (authorName || book.authorName || '').split(/,|&| and /)[0].trim()
-  const surname = authorSurname(firstAuthor)
-  const titles = [book.title, cleanTitle(book.title), ...(book.altTitles || [])]
-  const queries = [...new Set([cleanTitle(book.title), cleanTitle(book.title).split(':')[0].trim()])].filter(Boolean)
+  const cleaned = cleanTitle(book.title)
+  const titles = [...new Set([book.title, cleaned, ...(book.altTitles || [])].filter(Boolean))]
+  const bookSeq = (book.sequence || '').trim()
+
+  const queries = []
+  if (book.asin) queries.push(book.asin)
+  queries.push(`${cleaned} ${firstAuthor}`.trim())
+  if (seriesName && !normalizeTitle(cleaned).includes(normalizeTitle(seriesName))) {
+    queries.push(`${seriesName} ${cleaned} ${firstAuthor}`.trim())
+  }
+  const shortTitle = cleaned.split(':')[0].trim()
+  if (shortTitle && shortTitle !== cleaned) queries.push(`${shortTitle} ${firstAuthor}`.trim())
+
+  const uniqueQueries = [...new Set(queries.filter(Boolean))]
   let hit = null
-  for (const q of queries) {
-    const res = await librarian.search(`${q} ${firstAuthor}`.trim())
-    const byAuthor = (res?.results || []).filter((r) => !surname || normalizeTitle(r.author).split(' ').includes(surname))
-    hit = byAuthor.find((r) => titles.some((t) => titlesMatch(r.title, t))) || byAuthor.find((r) => r.subtitle && titles.some((t) => titlesMatch(r.subtitle, t)))
+  for (const q of uniqueQueries) {
+    let res
+    try {
+      res = await librarian.search(q)
+    } catch (error) {
+      if (error.offline) throw error
+      continue
+    }
+    const results = res?.results || []
+    if (book.asin) {
+      hit = results.find((r) => r.asin === book.asin || r._book?.asin === book.asin)
+      if (hit) break
+    }
+    const byAuthor = results.filter((r) => authorsMatch(r.author, firstAuthor))
+    hit =
+      byAuthor.find((r) => titles.some((t) => titlesMatch(r.title, t))) ||
+      byAuthor.find((r) => r.subtitle && titles.some((t) => titlesMatch(r.subtitle, t) || titlesMatch(`${r.title} ${r.subtitle}`, t))) ||
+      (seriesName && bookSeq ? byAuthor.find((r) => r.series && titlesMatch(r.series, seriesName) && String(r.series_num || '').trim() === bookSeq) : null)
     if (hit) break
   }
-  if (!hit) throw new Error('Librarian couldn’t find this audiobook')
-  if (hit.state === 'owned') return { state: 'owned', libraryItemId: hit.library_item_id }
-  if (hit.state === 'requested') return { state: 'requested', requestId: hit.request_id }
-  const r = await librarian.request(hit)
-  if (r?.state === 'owned') return { state: 'owned', libraryItemId: r.library_item_id }
+
+  if (hit) {
+    if (hit.state === 'owned' || hit.state === 'ready') return { state: 'owned', libraryItemId: hit.library_item_id }
+    if (hit.state === 'requested' || LIBRARIAN_OPEN.includes(hit.state)) return { state: hit.state, requestId: hit.request_id }
+    const r = await librarian.request(hit)
+    if (r?.state === 'owned' || r?.state === 'ready') return { state: 'owned', libraryItemId: r.library_item_id }
+    return { state: r?.state || 'searching', requestId: r?.id || null }
+  }
+
+  // Fallback: send Audible metadata directly so books absent from search can still be requested
+  const year = book.releaseDate ? Number(String(book.releaseDate).slice(0, 4)) || null : null
+  const fallbackBook = {
+    title: cleaned || book.title,
+    subtitle: book.subtitle || '',
+    author: firstAuthor,
+    author_name: firstAuthor,
+    series: seriesName || '',
+    series_num: bookSeq,
+    year,
+    cover: book.cover || '',
+    cover_url: book.cover || '',
+    asin: book.asin || ''
+  }
+  const r = await librarian.request({ _book: fallbackBook })
+  if (r?.state === 'owned' || r?.state === 'ready') return { state: 'owned', libraryItemId: r.library_item_id }
   return { state: r?.state || 'searching', requestId: r?.id || null }
 }

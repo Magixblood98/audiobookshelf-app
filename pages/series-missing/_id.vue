@@ -406,6 +406,7 @@ export default {
           owned.push({
             id: item.id,
             title: metadata.title,
+            subtitle: metadata.subtitle || '',
             asin: metadata.asin || null,
             sequence: metadata.series?.sequence || '',
             authorName: metadata.authorName || ''
@@ -451,7 +452,7 @@ export default {
           if (open || done) librarianRequests = [...(open || []), ...(done || [])]
         }
         if (this.prowlarrConfigured) this.loadingText = 'Checking Prowlarr…'
-        const result = await buildSeriesStatus(this.config, seriesBooks, this.ownedBooks, this.authorName, { librarianRequests })
+        const result = await buildSeriesStatus(this.config, seriesBooks, this.ownedBooks, this.authorName, { librarianRequests, seriesName: this.series.name })
         this.books = result.books
         this.counts = result.counts
         this.historyError = result.historyError
@@ -504,7 +505,7 @@ export default {
       if (!quiet) await this.$hapticsImpact()
       this.requestingAsin = book.asin
       try {
-        const res = await requestViaLibrarian(this.$librarian, book, this.authorName)
+        const res = await requestViaLibrarian(this.$librarian, book, this.authorName, this.series.name)
         this.markRequestedLibrarian(book, res)
         if (!quiet) this.$toast.success(res.state === 'owned' ? `${book.title} is already in your library` : `Requested ${book.title}. Librarian is looking for it.`)
         return true
